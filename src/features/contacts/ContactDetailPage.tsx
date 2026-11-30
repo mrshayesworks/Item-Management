@@ -1,0 +1,151 @@
+import { ArrowLeft, HandCoins, Mail, MapPin, Pencil, Phone, Plus, ReceiptText, ShoppingCart, Trash2, Wallet } from 'lucide-react';
+import { useState } from 'react';
+import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Button } from '@/components/ui/Button';
+import { Card, PageHeader, StatCard, Tabs } from '@/components/ui/Display';
+import { EmptyState, ErrorState, LoadingBlock, useConfirm, useToast } from '@/components/ui/Feedback';
+import { api, errorMessage } from '@/lib/api';
+import { useQuery } from '@/lib/hooks';
+import { useFormat, useT } from '@/lib/i18n';
+import { useMoney } from '@/lib/settings';
+import { useActions } from '../actions/ActionsProvider';
+import { LedgerTable, PurchasesTable, SalesTable } from '../shared/tables';
+import { ContactForm } from './ContactForm';
+import { RoleBadge } from './ContactsPage';
+
+type Tab = 'sales' | 'orders' | 'payments';
+
+export function ContactDetailPage() {
+  const id = Number(useParams().id);
+  const money = useMoney();
+  const t = useT();
+  const f = useFormat();
+  const navigate = useNavigate();
+  const actions = useActions();
+  const confirm = useConfirm();
+  const toast = useToast();
+  const [editing, setEditing] = useState(false);
+  const { data: c, error, reload } = useQuery(() => api('contacts.get', id), [id]);
+  const [tab, setTab] = useState<Tab | null>(null);
+
+  if (error && !c) return <ErrorState error={error} onRetry={reload} />;
+  if (!c) return <LoadingBlock />;
+
+  const isSeller = c.role !== 'buyer';
+  const isBuyer = c.role !== 'seller';
+  const current: Tab = tab ?? (c.salesCount || !c.purchasesCount ? 'sales' : 'orders');
+
+  const remove = async () => {
+    const ok = await confirm({ title: t('Delete "{name}"?', { name: c.name }), message: t('This contact will be removed.'), confirmText: t('Delete contact') });
+    if (!ok) return;
+    try {
+      await api('contacts.delete', c.id);
+      toast.success(t('Contact deleted'));
+      navigate('/contacts');
+    } catch (err) {
+      toast.error(t('Cannot delete'), errorMessage(err));
+    }
+  };
+
+  return (
+    <>
+      <PageHeader
+        back={
+          <Link to="/contacts" className="inline-flex items-center gap-1.5 text-sm font-medium text-slate-500 hover:text-slate-800">
+            <ArrowLeft size={16} /> {t('All contacts')}
+          </Link>
+        }
+        title={c.name}
+        subtitle={
+          <span className="flex flex-wrap items-center gap-2">
+            <RoleBadge role={c.role} />
+            {c.job && <span>{c.job}</span>}
+          </span>
+        }
+        actions={
+          <>
+            {isBuyer && (
+              <Button variant="primary" icon={Plus} onClick={() => actions.newSale({ buyerId: c.id })}>
+                {t('New sale')}
+              </Button>
+            )}
+            {isSeller && (
+              <Button variant={isBuyer ? 'secondary' : 'primary'} icon={ShoppingCart} onClick={() => actions.newPurchase({ supplierId: c.id })}>
+                {t('New order')}
+              </Button>
+            )}
+            <Button icon={Pencil} onClick={() => setEditing(true)}>
+              {t('Edit')}
+            </Button>
+            <Button variant="ghost" icon={Trash2} className="text-rose-600 hover:bg-rose-50" onClick={() => void remove()}>
+              {t('Delete')}
+            </Button>
+          </>
+        }
+      />
+
+      <div className="mb-5 grid grid-cols-1 gap-5 xl:grid-cols-[20rem_minmax(0,1fr)]">
+        <Card title={t('Contact details')}>
+          <ul className="space-y-3 text-[0.95rem]">
+            <li className="flex items-start gap-3">
+              <Phone size={17} className="mt-0.5 text-slate-400" />
+              <span>{c.phone ?? <span className="text-slate-400">{t('No phone')}</span>}</span>
+            </li>
+            <li className="flex items-start gap-3">
+              <Mail size={17} className="mt-0.5 text-slate-400" />
+              <span className="break-all">{c.email ?? <span className="text-slate-400">{t('No email')}</span>}</span>
+            </li>
+            <li className="flex items-start gap-3">
+              <MapPin size={17} className="mt-0.5 text-slate-400" />
+              <span>{c.address ?? <span className="text-slate-400">{t('No address')}</span>}</span>
+            </li>
+          </ul>
+          {c.notes && <p className="mt-4 rounded-xl bg-slate-50 px-3 py-2 text-sm text-slate-600">{c.notes}</p>}
+          <p className="mt-4 text-xs text-slate-400">
+            {t('Added {date}', { date: f.date(c.createdAt.slice(0, 10)) })}
+            {c.lastActivity ? ` · ${t('last activity {date}', { date: f.date(c.lastActivity) })}` : ''}
+          </p>
+        </Card>
+        <div className="grid grid-cols-2 content-start gap-3 lg:grid-cols-3">
+          <StatCard label={t('Sales to them')} value={money(c.salesTotal)} sub={t('Sales: {count}', { count: c.salesCount })} icon={ReceiptText} />
+          <StatCard
+            label={t('Received from them')}
+            value={money(c.received + c.otherIn)}
+            sub={c.otherIn ? t('incl. {amount} other income', { amount: money(c.otherIn) }) : t('for sales')}
+            icon={HandCoins}
+            tone="green"
+          />
+          <StatCard label={t('They owe you')} value={money(c.receivable)} icon={HandCoins} tone={c.receivable ? 'amber' : 'slate'} />
+          <StatCard label={t('Orders from them')} value={money(c.purchasesTotal)} sub={t('Orders: {count}', { count: c.purchasesCount })} icon={ShoppingCart} tone="violet" />
+          <StatCard
+            label={t('Paid to them')}
+            value={money(c.paid + c.otherOut)}
+            sub={c.otherOut ? t('incl. {amount} other payments', { amount: money(c.otherOut) }) : t('for orders')}
+            icon={Wallet}
+            tone="sky"
+          />
+          <StatCard label={t('You owe them')} value={money(c.payable)} icon={Wallet} tone={c.payable ? 'red' : 'slate'} />
+        </div>
+      </div>
+
+      <Tabs
+        className="mb-5"
+        value={current}
+        onChange={setTab}
+        tabs={[
+          { value: 'sales', label: t('Sales'), icon: ReceiptText, count: c.sales.length },
+          { value: 'orders', label: t('Material orders'), icon: ShoppingCart, count: c.purchases.length },
+          { value: 'payments', label: t('All payments'), icon: Wallet, count: c.payments.length },
+        ]}
+      />
+      <div className="card overflow-hidden">
+        {current === 'sales' && <SalesTable rows={c.sales} empty={<EmptyState icon={ReceiptText} title={t('No sales with this contact')} />} />}
+        {current === 'orders' && (
+          <PurchasesTable rows={c.purchases} empty={<EmptyState icon={ShoppingCart} title={t('No material orders from this contact')} />} />
+        )}
+        {current === 'payments' && <LedgerTable rows={c.payments} empty={<EmptyState icon={Wallet} title={t('No payments with this contact')} />} />}
+      </div>
+      <ContactForm open={editing} contact={c} onClose={() => setEditing(false)} />
+    </>
+  );
+}

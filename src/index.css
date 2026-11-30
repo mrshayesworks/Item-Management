@@ -1,0 +1,178 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  /* Inter (bundled, Latin + Cyrillic + Greek + Vietnamese), then the Windows font of each alphabet.
+     The fonts below are part of Windows 7, 8, 10 and 11, so nothing has to be downloaded.
+     <html lang> is set to the code of the active language file. */
+  :root {
+    --font-sans: 'Inter Variable', Inter, 'Segoe UI', Tahoma, system-ui, sans-serif;
+  }
+  :root:lang(ko) {
+    --font-sans: 'Inter Variable', Inter, 'Segoe UI', 'Malgun Gothic', 'Apple SD Gothic Neo', Tahoma, sans-serif;
+  }
+  :root:lang(zh) {
+    --font-sans: 'Inter Variable', Inter, 'Segoe UI', 'Microsoft YaHei', 'PingFang SC', SimSun, sans-serif;
+  }
+  :root:lang(ja) {
+    --font-sans: 'Inter Variable', Inter, 'Segoe UI', Meiryo, 'Yu Gothic UI', 'Hiragino Sans', sans-serif;
+  }
+  :root:lang(th) {
+    --font-sans: 'Inter Variable', Inter, 'Leelawadee UI', Leelawadee, Tahoma, sans-serif;
+  }
+  :root:lang(ar),
+  :root:lang(fa),
+  :root:lang(ur) {
+    --font-sans: 'Inter Variable', Inter, 'Segoe UI', Tahoma, sans-serif;
+  }
+  :root:lang(hi),
+  :root:lang(mr),
+  :root:lang(ne) {
+    --font-sans: 'Inter Variable', Inter, 'Nirmala UI', Mangal, sans-serif;
+  }
+  html {
+    font-size: 15px;
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+  html.text-large {
+    font-size: 16.5px;
+  }
+  html.text-xlarge {
+    font-size: 18px;
+  }
+  body {
+    @apply bg-slate-100 font-sans text-slate-800;
+    overflow: hidden;
+  }
+  ::selection {
+    @apply bg-brand-200 text-brand-900;
+  }
+  ::-webkit-scrollbar {
+    width: 12px;
+    height: 12px;
+  }
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  ::-webkit-scrollbar-thumb {
+    background-color: #cbd5e1;
+    border-radius: 9999px;
+    border: 3px solid transparent;
+    background-clip: content-box;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background-color: #94a3b8;
+  }
+  input[type='date']::-webkit-calendar-picker-indicator {
+    cursor: pointer;
+    opacity: 0.55;
+  }
+  input[type='date']::-webkit-calendar-picker-indicator:hover {
+    opacity: 0.9;
+  }
+  button:focus-visible,
+  a:focus-visible,
+  [role='button']:focus-visible,
+  [role='tab']:focus-visible {
+    @apply outline-none ring-4 ring-brand-500/25;
+  }
+}
+
+@layer components {
+  .card {
+    @apply rounded-2xl border border-slate-200/80 bg-white shadow-card;
+  }
+  .input {
+    @apply block h-10 w-full rounded-xl border border-slate-300 bg-white px-3 text-[0.95rem] text-slate-900 shadow-sm transition placeholder:text-slate-400 focus:border-brand-500 focus:outline-none focus:ring-4 focus:ring-brand-500/15 disabled:cursor-not-allowed disabled:bg-slate-50 disabled:text-slate-500;
+  }
+  .input-error {
+    @apply border-rose-400 focus:border-rose-500 focus:ring-rose-500/15;
+  }
+  textarea.input {
+    @apply h-auto py-2 leading-relaxed;
+  }
+  .table-base {
+    @apply w-full border-separate border-spacing-0 text-sm;
+  }
+  .table-base thead th {
+    @apply whitespace-nowrap border-b border-slate-200 bg-slate-50 px-4 py-2.5 text-left text-xs font-semibold uppercase tracking-wide text-slate-500;
+  }
+  .table-base thead th:first-child {
+    @apply rounded-tl-2xl;
+  }
+  .table-base thead th:last-child {
+    @apply rounded-tr-2xl;
+  }
+  .table-base tbody td {
+    @apply border-b border-slate-100 px-4 py-3 align-middle;
+  }
+  .table-base tbody tr:last-child td {
+    @apply border-b-0;
+  }
+  .table-base tbody tr.row-link {
+    @apply cursor-pointer transition-colors hover:bg-brand-50/50;
+  }
+  .table-base tfoot td {
+    @apply border-t border-slate-200 bg-slate-50 px-4 py-2.5 font-semibold text-slate-700;
+  }
+  .num {
+    @apply whitespace-nowrap text-right tabular-nums;
+  }
+  .link {
+    @apply font-medium text-brand-700 hover:text-brand-800 hover:underline;
+  }
+}
+
+/* Chart tooltip (built by the chart component) */
+.im-chart-tip {
+  position: absolute;
+  pointer-events: none;
+  z-index: 5;
+  min-width: 140px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: #ffffff;
+  border: 1px solid rgba(11, 11, 11, 0.1);
+  box-shadow: 0 8px 24px -8px rgba(15, 23, 42, 0.25);
+  font-size: 12px;
+  color: #191919;
+  transition: opacity 0.12s ease;
+  white-space: nowrap;
+}
+.im-chart-tip-title {
+  margin-bottom: 4px;
+  color: #666666;
+  font-weight: 500;
+}
+.im-chart-tip-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 1px 0;
+}
+.im-chart-tip-key {
+  display: inline-block;
+  width: 12px;
+  height: 2px;
+  border-radius: 2px;
+}
+.im-chart-tip-value {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.im-chart-tip-label {
+  color: #666666;
+}
+
+/* Printing / saving the Help guide as PDF */
+@media print {
+  html,
+  body,
+  #root {
+    height: auto !important;
+    overflow: visible !important;
+    background: #ffffff !important;
+  }
+}

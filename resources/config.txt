@@ -1,0 +1,25 @@
+﻿# =============================================================
+#  Item-Management - default settings for a new computer
+# =============================================================
+#  These values are used the first time the program starts:
+#  the language, and the first-start screen is filled in with
+#  the currency and text size below (the user can change them).
+#
+#  Change them BEFORE building the installer (file
+#  resources/config.txt in the project), or after installing,
+#  in the program folder:  resources\config.txt
+#
+#  language          en = English, ru = Русский, es = Español,
+#                    zh = 中文, or the code of any other
+#                    language file
+#  currencySymbol    for example $  €  £  ₩  ₽  ¥  ₹
+#  currencyPosition  before ($100) or after (100 ₽)
+#  currencyDecimals  2 (show cents) or 0 (no cents)
+#  textSize          normal, large or xlarge
+# =============================================================
+
+language = en
+currencySymbol = $
+currencyPosition = before
+currencyDecimals = 2
+textSize = normal

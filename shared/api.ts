@@ -1,0 +1,160 @@
+// The complete list of operations the UI can ask the main process to perform.
+// The main process implements every method; the UI gets a fully typed client.
+
+import type {
+  AnalysisOverview,
+  AppInfo,
+  BackupInfo,
+  CashflowSummary,
+  ConfigDefaults,
+  I18nPayload,
+  Contact,
+  ContactDetail,
+  ContactInput,
+  ContactListItem,
+  ContactOption,
+  ContactQuery,
+  CsvExportInput,
+  DashboardSummary,
+  LedgerList,
+  LedgerQuery,
+  Material,
+  MaterialCreateInput,
+  MaterialDetail,
+  MaterialInput,
+  MaterialListItem,
+  MaterialOption,
+  MaterialQuery,
+  OpenBills,
+  Payment,
+  PaymentInput,
+  PeriodQuery,
+  PriceInput,
+  Purchase,
+  PurchaseDetail,
+  PurchaseInput,
+  PurchaseList,
+  PurchaseQuery,
+  RestaurantAnalysis,
+  Sale,
+  SaleDescriptionHint,
+  SaleDetail,
+  SaleInput,
+  SaleList,
+  SaleQuery,
+  Service,
+  ServiceDetail,
+  ServiceInput,
+  ServiceListItem,
+  ServiceOption,
+  ServiceQuery,
+  Settings,
+  StockCountDetail,
+  StockCountDraftLine,
+  StockCountInput,
+  StockCountSummary,
+} from './types';
+
+export interface ApiMethods {
+  'app.info'(): AppInfo;
+  'settings.get'(): Settings;
+  'settings.update'(patch: Partial<Settings>): Settings;
+  'dashboard.summary'(): DashboardSummary;
+
+  'contacts.list'(query: ContactQuery): ContactListItem[];
+  'contacts.options'(): ContactOption[];
+  'contacts.get'(id: number): ContactDetail;
+  'contacts.create'(input: ContactInput): Contact;
+  'contacts.update'(args: { id: number; input: ContactInput }): Contact;
+  'contacts.delete'(id: number): void;
+
+  'materials.list'(query: MaterialQuery): MaterialListItem[];
+  'materials.options'(): MaterialOption[];
+  'materials.categories'(): string[];
+  'materials.units'(): string[];
+  'materials.get'(id: number): MaterialDetail;
+  'materials.create'(input: MaterialCreateInput): Material;
+  'materials.update'(args: { id: number; input: MaterialInput }): Material;
+  'materials.delete'(id: number): void;
+  'materials.priceAt'(args: { materialId: number; date: string }): number | null;
+  'materials.pricesAt'(args: { materialIds: number[]; date: string }): Record<number, number | null>;
+  'materials.addPrice'(input: PriceInput): void;
+  'materials.deletePrice'(id: number): void;
+
+  'purchases.list'(query: PurchaseQuery): PurchaseList;
+  'purchases.get'(id: number): PurchaseDetail;
+  'purchases.create'(input: PurchaseInput): Purchase;
+  'purchases.update'(args: { id: number; input: PurchaseInput }): Purchase;
+  'purchases.delete'(id: number): void;
+
+  'services.list'(query: ServiceQuery): ServiceListItem[];
+  'services.options'(): ServiceOption[];
+  'services.get'(id: number): ServiceDetail;
+  'services.create'(input: ServiceInput): Service;
+  'services.update'(args: { id: number; input: ServiceInput }): Service;
+  'services.delete'(id: number): void;
+
+  'sales.list'(query: SaleQuery): SaleList;
+  'sales.get'(id: number): SaleDetail;
+  'sales.create'(input: SaleInput): Sale;
+  'sales.update'(args: { id: number; input: SaleInput }): Sale;
+  'sales.delete'(id: number): void;
+  'sales.descriptions'(serviceId: number): SaleDescriptionHint[];
+
+  'payments.list'(query: LedgerQuery): LedgerList;
+  'payments.create'(input: PaymentInput): Payment;
+  'payments.update'(args: { id: number; input: PaymentInput }): Payment;
+  'payments.delete'(id: number): void;
+  'payments.summary'(query: PeriodQuery): CashflowSummary;
+  'payments.openBills'(): OpenBills;
+
+  'analysis.overview'(query: PeriodQuery): AnalysisOverview;
+  'analysis.restaurant'(args: PeriodQuery & { serviceId: number }): RestaurantAnalysis;
+
+  'stock.list'(args: { serviceId?: number }): StockCountSummary[];
+  'stock.get'(id: number): StockCountDetail;
+  'stock.prepare'(args: { serviceId: number; date: string }): StockCountDraftLine[];
+  'stock.create'(input: StockCountInput): StockCountSummary;
+  'stock.delete'(id: number): void;
+
+  'backup.list'(): BackupInfo[];
+  'backup.create'(): BackupInfo;
+  'backup.saveAs'(): { path: string } | null;
+  'backup.restore'(args: { path?: string }): { restored: boolean };
+  'backup.openFolder'(): void;
+  'data.openFolder'(): void;
+  'data.exportCsv'(input: CsvExportInput): { path: string } | null;
+  'data.seedDemo'(): void;
+  'data.reset'(args: { confirm: string }): void;
+
+  'i18n.get'(): I18nPayload;
+  'i18n.setLanguage'(code: string): I18nPayload;
+  'i18n.reload'(): I18nPayload;
+  'i18n.create'(input: { code: string; name: string; englishName?: string }): I18nPayload;
+  'i18n.addMissing'(code: string): { added: number; payload: I18nPayload };
+  'i18n.openFolder'(): void;
+  'i18n.openFile'(code: string): void;
+  'i18n.openConfig'(): void;
+  'config.defaults'(): ConfigDefaults;
+  'help.savePdf'(): { path: string } | null;
+}
+
+export type ApiMethod = keyof ApiMethods;
+export type ApiArgs<M extends ApiMethod> = Parameters<ApiMethods[M]>;
+export type ApiResult<M extends ApiMethod> = ReturnType<ApiMethods[M]>;
+
+export type ErrorCode = 'VALIDATION' | 'DUPLICATE' | 'POSSIBLE_DUPLICATE' | 'NOT_FOUND' | 'CONFLICT' | 'INTERNAL';
+
+export interface ApiErrorPayload {
+  code: ErrorCode;
+  message: string;
+  fields?: Record<string, string>;
+  duplicates?: { id: number; label: string }[];
+}
+
+export type ApiResponse<T> = { ok: true; data: T } | { ok: false; error: ApiErrorPayload };
+
+/** Methods that change data; the UI refreshes its lists after any of these succeed. */
+export function isMutation(method: string): boolean {
+  return /\.(create|update|delete|addPrice|deletePrice|restore|seedDemo|reset)$/.test(method);
+}

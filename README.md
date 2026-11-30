@@ -1,0 +1,166 @@
+# Item-Management
+
+Offline desktop program for small businesses and restaurants: materials and orders, services and sales,
+buyers and sellers, payments, and profit analysis. Built for people who are not used to computers:
+big buttons, plain language, one-click install, automatic saving and daily backups.
+
+- **Runs on:** Windows 7 SP1, 8, 8.1, 10 and 11 — 32-bit and 64-bit (one installer for all).
+- **Offline:** no internet, no server, no database to install. Everything is inside the program
+  (database engine, fonts, language files, help). The program blocks every internet request.
+- **Install:** double-click `Item-Management-Setup-1.0.0.exe`. It installs in a few seconds without
+  questions or admin rights, creates desktop and Start-menu shortcuts, and opens the program.
+- **Languages:** English, Русский, Español, 中文. Each language is a plain text file on the
+  computer that anyone can correct with Notepad; new languages can be added from Settings.
+
+## Documentation
+
+| Guide | For whom |
+|---|---|
+| [docs/USER-GUIDE.md](docs/USER-GUIDE.md) | The person who uses the program every day |
+| [docs/INSTALL.md](docs/INSTALL.md) | The person who installs it: offline install, pre-setup, backups, moving to a new computer, updates |
+| [docs/LANGUAGES.md](docs/LANGUAGES.md) | Changing, correcting and adding languages; the settings file `config.txt` |
+| **Help & guide** inside the program | Everyone: the same steps in the user's language, printable and savable as PDF |
+| `languages\README.txt` (installed with the program) | Plain-text language guide next to the language files |
+
+---
+
+## What the program does
+
+| Part | What you can do |
+|---|---|
+| **Materials** (order materials) | Register materials (duplicate names are refused), record orders with quantity, price, seller, payment method, amount paid and pay-by date. Every order updates the **price history**, and prices can also be changed by hand from a date. Estimated stock, unpaid amounts, search and filters, export to Excel. |
+| **Services & sales** | Services catalogue (duplicate names refused) with two **service types**. *Normal*: each sale tracks the buyer, the materials used and their cost (taken from the price on the sale date) and the profit. *Restaurant*: sales are recorded without a buyer or per-dish materials, for example daily totals by payment method. Selling history shows the **last 1 month** by default, with search by words, dates, service, type and payment status. |
+| **Contacts** (user management) | Buyers and sellers with job/company, phone, email, address and notes. For each one: total sales, money received, what they owe you, orders, money paid, what you owe them, and last activity. |
+| **Transactions** | Every payment in and out (sales, material orders, other income and expenses such as rent and salaries). Totals by period, payment method, service and category; unpaid bills with one-click "Receive" / "Pay"; partial payments. |
+| **Analysis** | Profit and loss for any period (by day, week, month or year): revenue − material cost = gross profit, then other income and expenses = net profit. Per-service table with material bought, cost, margin and net profit. A **restaurant report** with food cost %, best weekdays, top ingredients and stock counts. |
+
+Payment methods: cash, card, bank transfer, bill / invoice, mobile payment, cheque, other.
+Each sale and order can be *paid in full*, *paid in part* or *paid later* (with a pay-by date and overdue warnings).
+
+### How restaurant food cost is calculated
+
+A restaurant cannot know how much of each ingredient every dish uses, so the program follows the
+**periodic inventory method** of restaurant accounting (Uniform System of Accounts for Restaurants):
+
+```
+Food cost (cost of food sold) = Stock at the start + Purchases in the period − Stock at the end
+Food cost %                   = Food cost ÷ Food sales            (usual range 28–35 %)
+```
+
+- Link food materials or orders to the restaurant service ("Used for").
+- Optionally count the stock at the end of each week or month: **Materials → Stock counts**.
+  Each count is valued at the material prices of that day.
+- With counts at both ends of a period the exact formula is used; without them, the food cost is the
+  purchases made for the restaurant in the period. The report always says which method was used.
+
+Normal services instead use the materials recorded on each sale, at their price on the sale date.
+
+---
+
+## For the person using the program
+
+1. **First start:** choose the language, enter the business name, choose the currency and text size,
+   and choose either *Start empty* or *Practice with sample data*. The sample data can be erased
+   later in **Settings → Erase all data**.
+2. Use the **New sale** and **New material order** buttons at the top left from any screen.
+3. Your data is **saved automatically** after every change. Nothing needs to be saved by hand.
+
+**Where the data is:** `%APPDATA%\Item-Management\data\`
+- `item-management.db` — all records (a normal SQLite file)
+- `backups\` — automatic and manual backups
+- `config.txt` — settings file of this computer (language)
+- `languages\` — editable language files (see [docs/LANGUAGES.md](docs/LANGUAGES.md))
+- `logs\app.log` — program messages for support
+
+**Backups**
+- A backup is made automatically every day when the program starts. The last 30 are kept in
+  `%APPDATA%\Item-Management\data\backups`.
+- **Settings → Save a copy to…** saves a copy to a USB stick or any folder.
+- **Settings → Restore** brings back any backup. A safety copy of the current data is made first.
+- If the data file is ever damaged (for example after a power cut), the program restores the latest
+  daily backup automatically and keeps the damaged file aside.
+- Uninstalling the program does **not** delete the data.
+
+**Windows "protected your PC" message:** the installer is not code-signed, so Windows 8/10/11 may
+show a blue SmartScreen box when it was downloaded from the internet. Click **More info → Run anyway**.
+Copying the installer from a USB stick usually avoids the message. To remove it completely, sign the
+installer with a code-signing certificate (see below).
+
+**Windows 7:** Service Pack 1 is required. Installing the latest Windows updates is recommended.
+
+---
+
+## For developers
+
+### Requirements
+- Node.js 18 or newer (developed with Node 22 LTS).
+
+### Commands
+```bash
+npm install          # install everything
+npm run dev          # run the program in development (data in ./.dev-data)
+npm test             # business-rule tests (database, prices, payments, analysis)
+npm run typecheck    # TypeScript checks
+npm run build        # production build into dist/
+npm start            # run the production build
+npm run dist:win     # build the Windows installer -> release/Item-Management-Setup-<version>.exe
+npm run icons        # re-render build/icon.png from build/icon.svg
+npm run i18n:extract # collect every English text into resources/languages/en.txt (part of build)
+npm run i18n:check   # check the other language files (missing texts, {placeholders}, broken lines)
+```
+
+**Default settings of the installer:** `resources/config.txt` (language, currency, text size used at
+the first start). **Built-in languages:** `resources/languages/*.txt`. Both are installed next to
+the program (`extraResources`). See [docs/LANGUAGES.md](docs/LANGUAGES.md#11-for-developers).
+
+`npm run dist:win` works on Windows and on macOS (no Wine needed). The first run downloads the
+Windows Electron runtime (about 90 MB per architecture).
+
+**Code signing (optional):** set `CSC_LINK` (path to a .pfx file) and `CSC_KEY_PASSWORD` before
+`npm run dist:win`.
+
+### Technology and why
+| Choice | Reason |
+|---|---|
+| **Electron 22.3.27** | The last Electron version that supports Windows 7/8/8.1. It ships its own Chromium 108, so the modern UI looks the same on every Windows version without depending on Internet Explorer or WebView2. |
+| **SQLite via sql.js (WebAssembly)** | A real SQLite database with no native modules to compile, so one build works on 32-bit and 64-bit Windows. Changes are written to disk after every save: write a temporary file, flush it, then rename it into place. |
+| **React 18 + Tailwind CSS 3 + Chart.js 4** | A modern, responsive interface. Tailwind 3 is used instead of 4 because Tailwind 4 needs a newer browser than Chromium 108. |
+| **TypeScript everywhere** | Shared types between the database side and the UI (`shared/api.ts`). |
+
+Money is stored as integer cents (no rounding errors). Dates are local calendar dates (`YYYY-MM-DD`);
+weeks follow ISO 8601 (Monday first).
+
+### Project structure
+```
+electron/            main process (Node)
+  main.ts            window, startup, backups/restore dialogs, single-instance lock
+  preload.ts         the only bridge to the UI (one validated IPC channel)
+  handlers.ts        list of all operations the UI can call
+  languages.ts       language files and config.txt on the user's computer
+  translate.ts       tr() for messages of the main process
+  db/                sql.js wrapper (atomic saving) and schema migrations
+  services/          business rules: materials, purchases, services, sales, contacts,
+                     payments, analysis, stock counts, dashboard, sample data
+shared/              types, API contract, money, date and language-file helpers (both sides)
+src/                 user interface (React)
+  components/ui/     buttons, forms, dialogs, tables, charts, pickers
+  features/          screens: dashboard, services & sales, materials, contacts,
+                     transactions, analysis, settings, help
+  lib/i18n.tsx       t(), date and number formats of the active language
+resources/           installed next to the program
+  config.txt         default settings for the first start
+  languages/         built-in language files (en.txt is generated) and README.txt
+docs/                user guide, install guide, language guide
+scripts/i18n.mjs     extract / check language files
+tests/               automated tests (vitest)
+build/               icon and installer resources
+electron-builder.yml Windows installer settings
+```
+
+Developer self-checks (after `npm run build`):
+- `ITEM_MGMT_DATA_DIR=/tmp/x ITEM_MGMT_SEED=1 ITEM_MGMT_SMOKE_DIR=/tmp/shots npx electron .`
+  opens every screen with sample data, saves screenshots and a console log, then quits.
+  Write `language = ru` in `/tmp/x/config.txt` first to check the screens in another language.
+- `ITEM_MGMT_DATA_DIR=/tmp/y ITEM_MGMT_E2E=1 ITEM_MGMT_SMOKE_DIR=/tmp/e2e npx electron .`
+  drives the real interface from an empty start (setup, sales, orders, payments, language switch,
+  backup, erase, restore) and writes `e2e.log`.

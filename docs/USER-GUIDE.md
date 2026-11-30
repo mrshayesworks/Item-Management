@@ -1,0 +1,251 @@
+# Item-Management: user guide
+
+Item-Management keeps the records of a small business or a restaurant: what you buy, what you
+sell, who owes money, and how much you earn.
+
+- It works **without internet**. Your data stays on your computer.
+- It **saves by itself** after every change. There is no Save button for the whole program.
+- It makes a **backup every day**.
+
+The same guide is inside the program, in your language: click **Help & guide** at the bottom left.
+It can be printed.
+
+**Contents**
+1. [Open the program](#1-open-the-program)
+2. [The main screen](#2-the-main-screen)
+3. [Before the first day](#3-before-the-first-day)
+4. [Every day: sales, orders and expenses](#4-every-day-sales-orders-and-expenses)
+5. [Money owed: unpaid bills](#5-money-owed-unpaid-bills)
+6. [Prices of materials](#6-prices-of-materials)
+7. [Count your stock (restaurants)](#7-count-your-stock-restaurants)
+8. [How is the business doing? (Analysis)](#8-how-is-the-business-doing-analysis)
+9. [Find, change or delete a record](#9-find-change-or-delete-a-record)
+10. [Excel and printing](#10-excel-and-printing)
+11. [Keep your data safe](#11-keep-your-data-safe)
+12. [Words used in the program](#12-words-used-in-the-program)
+
+Installing the program, moving it to a new computer and other technical topics are in
+[INSTALL.md](INSTALL.md). Changing and translating the language is in
+[LANGUAGES.md](LANGUAGES.md).
+
+---
+
+## 1. Open the program
+
+Double-click the **Item Management** icon on the Desktop. You can also find it in the Start menu.
+
+The first time, the program asks for your language, your business name and your currency. See
+[INSTALL.md → First start](INSTALL.md#3-first-start).
+
+---
+
+## 2. The main screen
+
+![Home screen](images/home.png)
+
+The menu on the left is always there:
+
+| Button | What it is for |
+|---|---|
+| **New sale** | Record something you sold. |
+| **New material order** | Record something you bought. |
+| **Home** | Today and this month at a glance, who owes you money, and whom you owe. |
+| **Services & sales** | What you sell, and every sale. |
+| **Materials** | What you buy, your orders, price history and stock counts. |
+| **Contacts** | Your buyers (customers) and sellers (suppliers). |
+| **Transactions** | All money in and out, unpaid bills, rent, salaries and other costs. |
+| **Analysis** | Profit by day, week, month or year. |
+| **Help & guide** | Short instructions, in your language. |
+| **Settings & backup** | Language, business name, text size, backups. |
+
+---
+
+## 3. Before the first day
+
+Tell the program once what you sell and what you buy. After that you only record sales and orders.
+
+### 3.1 What you sell (services)
+
+Open **Services & sales → Services** and click **New service**. Choose the type of service:
+
+| | **Normal** service | **Restaurant** service |
+|---|---|---|
+| Example | Catering for an event, a birthday cake, a repair | A café or a restaurant: many small sales every day |
+| Each sale keeps | The buyer, the materials used, the profit | Only the amount and how it was paid |
+| Material cost | The materials of each sale, at their price on the day of the sale | The food bought for the restaurant, and your stock counts |
+
+### 3.2 What you buy (materials)
+
+Open **Materials** and click **Register material**: for example "Beef", "Flour" or "Coffee beans",
+with the unit (kg, L, piece…) and the usual price.
+
+You can also skip this step: when you record an order, type a new name and the material is
+registered for you.
+
+### 3.3 Buyers and sellers (contacts)
+
+Open **Contacts** and click **New contact**. Or type a new name while you record a sale or an
+order: the contact is added for you.
+
+---
+
+## 4. Every day: sales, orders and expenses
+
+### 4.1 Record a sale
+
+![New sale](images/new-sale.png)
+
+1. Click **New sale** (top left).
+2. Choose the service. The usual price and the materials are filled in for you.
+3. Change the quantity, the price or the materials if needed.
+4. Choose the buyer, or type a new name.
+5. **Has the customer paid?** Choose **Paid in full**, **Paid a part** or **Pay later**.
+   For "Pay later", write the pay-by date: the program reminds you when it is late.
+6. Click **Save sale**.
+
+The program calculates the profit with the price of each material on the day of the sale.
+If you enter the same sale twice by mistake, the program asks if it is a double entry.
+
+### 4.2 Restaurant: record the day's sales
+
+1. Click **New sale** and choose your restaurant service.
+2. Write what was sold, for example "Daily sales (cash)", and the amount.
+3. Record card payments as a second sale, for example "Daily sales (card)". Each payment method is
+   then counted.
+
+You do not choose a buyer or materials for restaurant sales.
+
+### 4.3 Record a material order
+
+![New material order](images/new-order.png)
+
+1. Click **New material order** (top left).
+2. Choose the material, or type a new name.
+3. Write the quantity and the price per unit. The total is calculated for you.
+4. **Used for:** choose your restaurant if the material is food for the restaurant. This makes the
+   restaurant food cost correct.
+5. Choose the seller and the payment method.
+6. **Have you paid?** Choose **Paid in full**, **Paid a part** or **Pay later**.
+7. Click **Save order**.
+
+### 4.4 Record rent, salaries and other costs
+
+On the **Home** screen click **Record an expense**, or open **Transactions** and click
+**Other income / expense**. Choose a category (rent, salaries, electricity…) and the amount.
+
+---
+
+## 5. Money owed: unpaid bills
+
+![Unpaid bills](images/unpaid-bills.png)
+
+Open **Transactions → Unpaid bills**:
+
+- **Customers owe you:** click **Receive** when a customer pays you.
+- **You owe sellers:** click **Pay** when you pay a seller.
+
+Write the amount. It can be only a part of what is owed; the rest stays in the list.
+Bills that are late are shown in **red** with the word **Overdue**, also on the Home screen.
+
+---
+
+## 6. Prices of materials
+
+Every order saves the price of the material on that day, so the program knows the **price
+history**. Open a material (click its name in **Materials**) to see its orders, a chart of its price
+and where it was used.
+
+If a price changes without an order, click **Change price** on the page of the material and write
+the new price and the date.
+
+---
+
+## 7. Count your stock (restaurants)
+
+A restaurant cannot know how much of each ingredient every dish uses. A stock count makes the food
+cost exact:
+
+> **Food cost = stock at the start + purchases − stock at the end**
+
+1. At the end of a week or a month, after closing, open **Materials → Stock counts** and click
+   **New stock count**.
+2. Write how much of each ingredient is left. Leave a line empty if you did not count it.
+3. Click **Save**. The program calculates the value of the stock with the prices of that day.
+
+Count on the same day every week or every month.
+
+---
+
+## 8. How is the business doing? (Analysis)
+
+![Analysis](images/analysis.png)
+
+1. Open **Analysis**.
+2. At the top, choose the period (this month, last month, this year…) and **Day**, **Week**,
+   **Month** or **Year**.
+3. Choose a tab:
+   - **Overview:** money earned and spent for the whole business.
+   - **By service:** the profit of each service.
+   - **Restaurant:** the food cost of the restaurant.
+
+How to read the numbers:
+
+| Word | Meaning |
+|---|---|
+| **Revenue** | All the money of your sales. |
+| **Material cost** | What the materials used for these sales cost. |
+| **Gross profit** | Revenue − material cost. |
+| **Other expenses** | Rent, salaries, electricity and other costs. |
+| **Net profit** | Gross profit + other income − other expenses. What the business really earned. |
+| **Food cost %** | Food cost ÷ restaurant sales. Most restaurants are between **28% and 35%**. |
+
+![Restaurant analysis](images/restaurant-analysis.png)
+
+Click **Table** above any chart to see the exact numbers.
+
+---
+
+## 9. Find, change or delete a record
+
+- **Find:** every list has a search box at the top. Type a word: a name, a phone number, a
+  material… You can also choose the dates and other filters.
+- The list of sales shows the **last month** first. Choose other dates at the top to see older sales.
+- **Change:** click the pencil ✏ at the end of a line.
+- **See the details or delete:** click the line. The details open on the right side, with the
+  buttons **Edit** and **Delete**. The program always asks before it deletes something.
+
+---
+
+## 10. Excel and printing
+
+- Click **Export to Excel** above a list and choose where to save the file. It opens in Excel.
+- The guide inside the program (**Help & guide**) has the buttons **Print** and **Save as PDF**.
+
+---
+
+## 11. Keep your data safe
+
+- The program saves every change at once and makes a **backup every day**.
+- **Once a month**, save a copy on a USB stick: **Settings & backup → Save a copy to…**
+- To go back to an earlier day: **Settings & backup**, choose a backup in the list, click
+  **Restore**. A safety copy of your current data is made first, so you can change your mind.
+- New computer: install the program, then **Settings & backup → Restore from a file…** and choose
+  the copy from the USB stick. More details in [INSTALL.md](INSTALL.md#6-backups-and-moving-to-a-new-computer).
+
+---
+
+## 12. Words used in the program
+
+| Word | Meaning |
+|---|---|
+| **Service** | Something you sell: a dish, a cake, catering, a repair. |
+| **Sale** | One time you sold a service. |
+| **Material** | Something you buy to make your services: ingredients, parts, supplies. |
+| **Material order** | One time you bought materials. |
+| **Buyer** | A customer. |
+| **Seller** | A supplier. |
+| **Paid / Partly paid / Not paid** | How much of a sale or an order has been paid. |
+| **Pay-by date** | The date when an unpaid bill must be paid. |
+| **Overdue** | The pay-by date has passed and the bill is not paid. |
+| **Stock count** | Counting what is left in the kitchen or the store room. |
+| **Backup** | A copy of all your data, to bring it back if something goes wrong. |

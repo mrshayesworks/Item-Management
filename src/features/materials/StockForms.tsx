@@ -1,0 +1,274 @@
+import { todayLocal } from '@shared/dates';
+import { centsToInput, lineTotal, parseMoney, parseQty } from '@shared/money';
+import type { MaterialListItem, StockCountDraftLine } from '@shared/types';
+import { ClipboardList, Info, Tag } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Button } from '@/components/ui/Button';
+import { Hint } from '@/components/ui/Display';
+import { LoadingBlock } from '@/components/ui/Feedback';
+import { Field, Input, MoneyInput, QtyInput, Select } from '@/components/ui/Form';
+import { CancelButton, Modal } from '@/components/ui/Overlay';
+import { api } from '@/lib/api';
+import { useFormat, useT } from '@/lib/i18n';
+import { useMoney } from '@/lib/settings';
+import { FormError, useSubmit } from '../shared/forms';
+import { useServiceOptions } from '../shared/pickers';
+
+/** Change a material's price from a date (kept in the price history). */
+export function PriceForm({ open, onClose, material }: { open: boolean; onClose: () => void; material: MaterialListItem | null }) {
+  const money = useMoney();
+  const t = useT();
+  const f = useFormat();
+  const [form, setForm] = useState({ date: todayLocal(), price: '', note: '' });
+  const initial = useRef(form);
+  const { submit, saving, errors, formError, reset } = useSubmit();
+
+  useEffect(() => {
+    if (!open) return;
+    reset();
+    const start = { date: todayLocal(), price: material?.currentPrice !== null && material ? centsToInput(material.currentPrice, 2) : '', note: '' };
+    setForm(start);
+    initial.current = start;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, material]);
+
+  if (!material) return null;
+  const save = async () => {
+    const ok = await submit(
+      () =>
+        api('materials.addPrice', {
+          materialId: material.id,
+          effectiveDate: form.date,
+          unitCost: parseMoney(form.price) ?? (undefined as unknown as number),
+          note: form.note || null,
+        }),
+      t('Price updated'),
+    );
+    if (ok !== null) onClose();
+  };
+  return (
+    <Modal
+      open={open}
+      onClose={onClose}
+      dirty={JSON.stringify(form) !== JSON.stringify(initial.current)}
+      size="sm"
+      icon={Tag}
+      title={t('Change price: {name}', { name: material.name })}
+      description={t('The new price applies from the chosen date. Older sales keep the price of their own date.')}
+      footer={
+        <>
+          <FormError message={formError} />
+          <CancelButton />
+          <Button variant="primary" loading={saving} onClick={() => void save()}>
+            {t('Save price')}
+          </Button>
+        </>
+      }
+    >
+      <form
+        className="space-y-4"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void save();
+        }}
+      >
+        <div className="rounded-xl bg-slate-50 px-4 py-3 text-sm text-slate-600">
+          {t('Current price')}:{' '}
+          <b className="text-slate-900">
+            {material.currentPrice !== null ? t('{price} per {unit}', { price: money(material.currentPrice), unit: material.unit }) : t('not set')}
+          </b>
+          {material.priceDate && <> ({t('since {date}', { date: f.date(material.priceDate) })})</>}
+        </div>
+        <div className="grid grid-cols-2 gap-4">
+          <Field label={t('New price per {unit}', { unit: material.unit })} required error={errors.unitCost}>
+            <MoneyInput value={form.price} onChange={(price) => setForm((f) => ({ ...f, price }))} invalid={!!errors.unitCost} data-autofocus />
+          </Field>
+          <Field label={t('From date')} required error={errors.effectiveDate}>
+            <Input type="date" value={form.date} onChange={(e) => setForm((f) => ({ ...f, date: e.target.value }))} />
+          </Field>
+        </div>
+        <Field label={t('Note')} hint={t('Optional, e.g. new price list')} error={errors.note}>
+          <Input value={form.note} onChange={(e) => setForm((f) => ({ ...f, note: e.target.value }))} />
+        </Field>
+        <button type="submit" hidden />
+      </form>
+    </Modal>
+  );
+}
+
+/**
+ * Stock count (periodic inventory) for a restaurant service: enter what is left of each material.
+ * Food cost = opening stock + purchases − closing stock.
+ */
+export function StockCountForm({ open, onClose, serviceId: initialServiceId }: { open: boolean; onClose: () => void; serviceId?: number | null }) {
+  const money = useMoney();
+  const t = useT();
+  const f = useFormat();
+  const { data: services } = useServiceOptions();
+  const restaurants = useMemo(() => (services ?? []).filter((s) => s.type === 'restaurant'), [services]);
+  const [serviceId, setServiceId] = useState<number | null>(null);
+  const [date, setDate] = useState(todayLocal());
+  const [notes, setNotes] = useState('');
+  const [lines, setLines] = useState<StockCountDraftLine[] | null>(null);
+  const [counts, setCounts] = useState<Record<number, string>>({});
+  const { submit, saving, errors, formError, reset } = useSubmit();
+
+  useEffect(() => {
+    if (!open) return;
+    reset();
+    setDate(todayLocal());
+    setNotes('');
+    setCounts({});
+    setServiceId(initialServiceId ?? restaurants[0]?.id ?? null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
+
+  useEffect(() => {
+    if (!serviceId && restaurants.length && open) setServiceId(restaurants[0].id);
+  }, [restaurants, serviceId, open]);
+
+  useEffect(() => {
+    if (!open || !serviceId || !date) return undefined;
+    let cancelled = false;
+    setLines(null);
+    api('stock.prepare', { serviceId, date })
+      .then((l) => {
+        if (!cancelled) setLines(l);
+      })
+      .catch(() => {
+        if (!cancelled) setLines([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, serviceId, date]);
+
+  const total = (lines ?? []).reduce((sum, l) => {
+    const q = parseQty(counts[l.materialId] ?? '');
+    return sum + (q !== null && l.unitCost ? lineTotal(q, l.unitCost) : 0);
+  }, 0);
+  const filled = (lines ?? []).filter((l) => (counts[l.materialId] ?? '').trim() !== '').length;
+
+  const save = async () => {
+    if (!serviceId) return;
+    const payload = (lines ?? [])
+      .filter((l) => (counts[l.materialId] ?? '').trim() !== '')
+      .map((l) => ({ materialId: l.materialId, quantity: parseQty(counts[l.materialId]) ?? (undefined as unknown as number) }));
+    const saved = await submit(() => api('stock.create', { serviceId, countDate: date, notes: notes || null, lines: payload }), t('Stock count saved'));
+    if (saved) onClose();
+  };
+
+  return (
+    <Modal
+      open={open}
+      onClose={onClose}
+      dirty={filled > 0}
+      size="xl"
+      icon={ClipboardList}
+      title={t('Count your stock')}
+      description={t('Write down how much of each material is left. Leave a line empty if you did not count it.')}
+      footer={
+        <>
+          <FormError message={formError} />
+          <div className="mr-2 text-right text-sm text-slate-500">
+            {t('Value of stock')} <span className="ml-1 text-lg font-semibold text-slate-900">{money(total)}</span>
+          </div>
+          <CancelButton />
+          <Button variant="primary" loading={saving} disabled={!serviceId || !lines?.length} onClick={() => void save()}>
+            {t('Save count')}
+          </Button>
+        </>
+      }
+    >
+      {restaurants.length === 0 ? (
+        <Hint icon={Info}>{t('Stock counts are used for restaurant services. Add a restaurant service first (Services & sales → Services).')}</Hint>
+      ) : (
+        <div className="space-y-5">
+          <Hint icon={Info}>
+            {t('Restaurants calculate their real food cost like this:')} <b>{t('stock at the start + purchases − stock at the end')}</b>.{' '}
+            {t('Count at the end of each week or month (after closing) to get exact numbers in Analysis → Restaurant.')}
+          </Hint>
+          <div className="grid grid-cols-3 gap-4">
+            {restaurants.length > 1 && (
+              <Field label={t('Restaurant')} error={errors.serviceId}>
+                <Select value={serviceId ?? ''} onChange={(e) => setServiceId(Number(e.target.value))}>
+                  {restaurants.map((r) => (
+                    <option key={r.id} value={r.id}>
+                      {r.name}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+            )}
+            <Field label={t('Count date')} required error={errors.countDate} hint={t('The day of the count (end of day)')}>
+              <Input type="date" value={date} onChange={(e) => setDate(e.target.value)} invalid={!!errors.countDate} />
+            </Field>
+            <Field label={t('Notes')} hint={t('Optional')} error={errors.notes}>
+              <Input value={notes} onChange={(e) => setNotes(e.target.value)} placeholder={t('e.g. End of month count')} />
+            </Field>
+          </div>
+          {errors.lines && <p className="text-sm text-rose-600">{errors.lines}</p>}
+          {!lines ? (
+            <LoadingBlock />
+          ) : lines.length === 0 ? (
+            <Hint tone="warn" icon={Info}>
+              {t('No materials are linked to this restaurant yet. Set “Used for” on your food materials or orders to this restaurant.')}
+            </Hint>
+          ) : (
+            <div className="overflow-hidden rounded-xl border border-slate-200">
+              <table className="table-base">
+                <thead>
+                  <tr>
+                    <th>{t('Material')}</th>
+                    <th className="text-right">{t('Last count')}</th>
+                    <th className="text-right">{t('Bought since')}</th>
+                    <th className="w-44">{t('Counted now')}</th>
+                    <th className="text-right">{t('Price')}</th>
+                    <th className="text-right">{t('Value')}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {lines.map((l, i) => {
+                    const q = parseQty(counts[l.materialId] ?? '');
+                    return (
+                      <tr key={l.materialId}>
+                        <td>
+                          <div className="font-medium text-slate-900">{l.materialName}</div>
+                          {l.category && <div className="text-xs text-slate-500">{l.category}</div>}
+                        </td>
+                        <td className="num text-slate-600">
+                          {l.lastCountQty !== null ? (
+                            <>
+                              {f.qty(l.lastCountQty)} {l.unit}
+                              <div className="text-xs text-slate-400">{f.date(l.lastCountDate)}</div>
+                            </>
+                          ) : (
+                            '—'
+                          )}
+                        </td>
+                        <td className="num text-slate-600">
+                          {f.qty(l.purchasedSince)} {l.unit}
+                        </td>
+                        <td>
+                          <QtyInput
+                            value={counts[l.materialId] ?? ''}
+                            unit={l.unit}
+                            onChange={(v) => setCounts((c) => ({ ...c, [l.materialId]: v }))}
+                            invalid={!!errors[`lines.${i}.quantity`]}
+                            aria-label={t('Counted quantity of {name}', { name: l.materialName })}
+                          />
+                        </td>
+                        <td className="num text-slate-600">{l.unitCost !== null ? money(l.unitCost) : '—'}</td>
+                        <td className="num font-medium">{q !== null && l.unitCost !== null ? money(lineTotal(q, l.unitCost)) : '—'}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
+    </Modal>
+  );
+}

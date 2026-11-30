@@ -1,0 +1,49 @@
+# Windows installer configuration (electron-builder).
+# Build with:  npm run dist:win   ->  release/Item-Management-Setup-<version>.exe
+appId: com.itemmanagement.desktop
+productName: Item-Management
+copyright: Copyright © 2026 Item-Management
+
+directories:
+  output: release
+  buildResources: build
+
+# Only the compiled app is packaged (all libraries are bundled into dist/ at build time).
+files:
+  - dist/**/*
+  - package.json
+  - "!**/*.map"
+asar: true
+npmRebuild: false
+
+# Language files, the language guide and the default settings are installed next to the
+# program (resources folder) so everything works without internet.
+extraResources:
+  - from: resources/config.txt
+    to: config.txt
+  - from: resources/languages
+    to: languages
+    filter:
+      - "*.txt"
+
+win:
+  # One installer for every Windows PC: it contains the 64-bit and the 32-bit app and
+  # installs the right one automatically. Electron 22 runs on Windows 7 SP1, 8, 8.1, 10 and 11.
+  target:
+    - target: nsis
+      arch: [x64, ia32]
+  icon: build/icon.png
+  artifactName: Item-Management-Setup-${version}.${ext}
+
+nsis:
+  # True one-click install: no questions, no admin rights needed (installs for the current user),
+  # creates the desktop + Start-menu shortcuts and starts the program when finished.
+  oneClick: true
+  perMachine: false
+  runAfterFinish: true
+  createDesktopShortcut: always
+  createStartMenuShortcut: true
+  shortcutName: Item Management
+  uninstallDisplayName: Item Management
+  # Keep the user's data (database + backups) if the program is uninstalled or reinstalled.
+  deleteAppDataOnUninstall: false

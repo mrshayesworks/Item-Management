@@ -1,0 +1,60 @@
+import { app, type BrowserWindow } from 'electron';
+import fs from 'fs';
+import path from 'path';
+
+/**
+ * Developer self-check (only runs when ITEM_MGMT_SMOKE_DIR is set): opens every screen,
+ * saves a screenshot of each and records console errors, then quits.
+ */
+const ROUTES: [string, string][] = [
+  ['01-dashboard', '/'],
+  ['02-sales', '/sales'],
+  ['03-sale-new', '/sales?new=1'],
+  ['04-services', '/sales?tab=services'],
+  ['05-service-new', '/sales?tab=services&new=1'],
+  ['06-materials', '/materials'],
+  ['07-material-new', '/materials?new=1'],
+  ['08-orders', '/materials?tab=orders'],
+  ['09-order-new', '/materials?tab=orders&new=1'],
+  ['10-stock', '/materials?tab=stock'],
+  ['11-contacts', '/contacts'],
+  ['12-contact-new', '/contacts?new=1'],
+  ['13-transactions', '/transactions'],
+  ['14-bills', '/transactions?tab=bills'],
+  ['15-analysis', '/analysis'],
+  ['16-analysis-services', '/analysis?tab=services'],
+  ['17-analysis-restaurant', '/analysis?tab=restaurant'],
+  ['18-settings', '/settings'],
+  ['19-material-detail', '/materials/1'],
+  ['20-contact-detail', '/contacts/1'],
+  ['21-service-detail', '/services/2'],
+  ['22-help', '/help'],
+];
+
+const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+export async function runSmokeTest(win: BrowserWindow, outDir: string): Promise<void> {
+  fs.mkdirSync(outDir, { recursive: true });
+  const logs: string[] = [];
+  win.webContents.on('console-message', (_e, level, message, line, sourceId) => {
+    if (level >= 1) logs.push(`[${level === 1 ? 'warn' : level === 2 ? 'error' : 'info'}] ${message} (${sourceId}:${line})`);
+  });
+  win.webContents.on('render-process-gone', (_e, details) => logs.push(`[crash] ${details.reason}`));
+  await new Promise<void>((resolve) => win.webContents.once('did-finish-load', () => resolve()));
+  await wait(2500);
+  const only = process.env.ITEM_MGMT_SMOKE_ONLY;
+  for (const [name, route] of ROUTES) {
+    if (only && !name.includes(only)) continue;
+    await win.webContents.executeJavaScript(`window.location.hash = ${JSON.stringify(`#${route}`)}; void 0;`);
+    await wait(1600);
+    const image = await win.webContents.capturePage();
+    fs.writeFileSync(path.join(outDir, `${name}.png`), image.toPNG());
+    // Close any open dialog before the next screen.
+    await win.webContents.executeJavaScript(
+      "document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); void 0;",
+    );
+    await wait(300);
+  }
+  fs.writeFileSync(path.join(outDir, 'console.log'), logs.join('\n') || '(no warnings or errors)');
+  app.quit();
+}
