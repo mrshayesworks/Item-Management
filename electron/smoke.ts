@@ -42,6 +42,8 @@ export async function runSmokeTest(win: BrowserWindow, outDir: string): Promise<
   win.webContents.on('render-process-gone', (_e, details) => logs.push(`[crash] ${details.reason}`));
   await new Promise<void>((resolve) => win.webContents.once('did-finish-load', () => resolve()));
   await wait(2500);
+  const page = await win.webContents.executeJavaScript('`${innerWidth}x${innerHeight}`');
+  logs.push(`[info] window ${win.getSize().join('x')}, page ${page}`);
   const only = process.env.ITEM_MGMT_SMOKE_ONLY;
   for (const [name, route] of ROUTES) {
     if (only && !name.includes(only)) continue;
@@ -49,6 +51,16 @@ export async function runSmokeTest(win: BrowserWindow, outDir: string): Promise<
     await wait(1600);
     const image = await win.webContents.capturePage();
     fs.writeFileSync(path.join(outDir, `${name}.png`), image.toPNG());
+    // Tables wider than their box (they would need sideways scrolling), also below the visible part of the page.
+    const wide: string[] = await win.webContents.executeJavaScript(`
+      Array.from(document.querySelectorAll('.overflow-x-auto'))
+        .filter((box) => box.querySelector('table') && box.scrollWidth > box.clientWidth + 1)
+        .map((box) => {
+          const card = box.parentElement && box.parentElement.closest('div[class*="rounded"]');
+          const title = card && card.querySelector('h2, h3');
+          return (title ? title.textContent.trim() + ': ' : '') + box.scrollWidth + ' > ' + box.clientWidth + ' px';
+        })`);
+    for (const w of wide) logs.push(`[layout] ${name} table too wide: ${w}`);
     // Close any open dialog before the next screen.
     await win.webContents.executeJavaScript(
       "document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); void 0;",

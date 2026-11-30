@@ -84,8 +84,12 @@ registered for you.
 
 ### 3.3 Buyers and sellers (contacts)
 
-Open **Contacts** and click **New contact**. Or type a new name while you record a sale or an
+Open **Contacts** and click **New contact**. Write the name, the **company** (for example the
+shop of a seller) and the **phone** number. Or type a new name while you record a sale or an
 order: the contact is added for you.
+
+In every list, a seller is shown with their company and phone number under the name, so you can
+see at once whom to call.
 
 ---
 
@@ -130,8 +134,23 @@ You do not choose a buyer or materials for restaurant sales.
 
 ### 4.4 Record rent, salaries and other costs
 
-On the **Home** screen click **Record an expense**, or open **Transactions** and click
-**Other income / expense**. Choose a category (rent, salaries, electricity…) and the amount.
+**Other expenses** are the money you spend that is not for materials: rent, salaries,
+electricity, water and gas, transport, repairs, equipment, taxes, marketing, bank charges.
+**Other income** is money you receive that is not a sale, for example a refund or a loan.
+They are taken away from (or added to) the gross profit to give the **net profit**.
+
+**Record one:** on the **Home** screen click **Record an expense**, or open **Transactions** and
+click **Other income / expense**. Choose **Money out (expense)** or **Money in (income)**, the
+amount, the date and a category (rent, salaries, electricity…). If the cost belongs to one
+service, choose it in **For which service?** so it counts in the profit of that service.
+
+**Change or delete one:**
+1. Open **Transactions**. In the list, choose the type **Other income / expenses**.
+2. Click the line. The form opens.
+3. Change what you need and click **Save**, or click **Delete** to remove it.
+
+In **Analysis → Overview**, you can also click **Other expenses** (or **Other income**) in the
+profit and loss to see the list for the chosen period.
 
 ---
 

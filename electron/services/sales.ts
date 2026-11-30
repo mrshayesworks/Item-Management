@@ -31,7 +31,8 @@ import { PAYMENT_COLUMNS } from './purchases';
 
 export const SALE_SELECT = `
 SELECT s.id, s.service_id AS serviceId, sv.name AS serviceName, sv.type AS serviceType, s.sale_date AS saleDate,
-  s.buyer_id AS buyerId, b.name AS buyerName, b.phone AS buyerPhone, s.seller_id AS sellerId, se.name AS sellerName,
+  s.buyer_id AS buyerId, b.name AS buyerName, b.company AS buyerCompany, b.phone AS buyerPhone,
+  s.seller_id AS sellerId, se.name AS sellerName, se.company AS sellerCompany,
   s.description, s.quantity, s.unit_price AS unitPrice, s.discount, s.total, s.material_cost AS materialCost, s.paid,
   s.payment_method AS paymentMethod, s.due_date AS dueDate, s.reference, s.notes, s.created_at AS createdAt
 FROM sales_v s
@@ -62,7 +63,7 @@ export function listSales(db: AppDatabase, q: SaleQuery = {}): SaleList {
   if (q.buyerId) where.add('s.buyer_id = ?', q.buyerId);
   if (q.contactId) where.add('(s.buyer_id = ? OR s.seller_id = ?)', q.contactId, q.contactId);
   where.add(statusCondition('s', q.status));
-  where.search(['sv.name', 's.description', 'b.name', 'b.phone', 'se.name', 's.reference', 's.notes'], q.search);
+  where.search(['sv.name', 's.description', 'b.name', 'b.company', 'b.phone', 'se.name', 's.reference', 's.notes'], q.search);
 
   const from = `FROM sales_v s JOIN services sv ON sv.id = s.service_id
     LEFT JOIN contacts b ON b.id = s.buyer_id LEFT JOIN contacts se ON se.id = s.seller_id`;

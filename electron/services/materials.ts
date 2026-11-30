@@ -22,7 +22,7 @@ const CURRENT_PRICE = (alias: string, offset = 0) =>
 const MATERIAL_SQL = `
 SELECT m.id, m.name, m.unit, m.category, m.default_supplier_id AS defaultSupplierId, m.default_service_id AS defaultServiceId,
   m.notes, m.created_at AS createdAt, m.updated_at AS updatedAt,
-  sup.name AS supplierName, sup.phone AS supplierPhone, sv.name AS serviceName, sv.type AS serviceType,
+  sup.name AS supplierName, sup.company AS supplierCompany, sup.phone AS supplierPhone, sv.name AS serviceName, sv.type AS serviceType,
   ${CURRENT_PRICE('m')} AS currentPrice,
   (SELECT mp.effective_date FROM material_prices mp WHERE mp.material_id = m.id
     ORDER BY mp.effective_date DESC, mp.id DESC LIMIT 1) AS priceDate,
@@ -74,7 +74,7 @@ export function listMaterials(db: AppDatabase, q: MaterialQuery = {}): MaterialL
   const where = new Where();
   if (q.category) where.add('m.category = ?', q.category);
   if (q.serviceId) where.add('m.default_service_id = ?', q.serviceId);
-  where.search(['m.name', 'm.category', 'm.notes', 'm.unit', 'sup.name', 'sv.name'], q.search);
+  where.search(['m.name', 'm.category', 'm.notes', 'm.unit', 'sup.name', 'sup.company', 'sv.name'], q.search);
   return db.all<MaterialRow>(`${MATERIAL_SQL} ${where} ORDER BY m.name COLLATE NOCASE`, where.params).map(mapMaterial);
 }
 

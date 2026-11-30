@@ -31,7 +31,7 @@ const LEDGER_SELECT = `
 SELECT p.id, p.direction,
   CASE WHEN p.sale_id IS NOT NULL THEN 'sale' WHEN p.purchase_id IS NOT NULL THEN 'purchase' ELSE 'other' END AS kind,
   p.payment_date AS paymentDate, p.amount, p.method, p.sale_id AS saleId, p.purchase_id AS purchaseId,
-  c.id AS contactId, c.name AS contactName, sv.id AS serviceId, sv.name AS serviceName, sv.type AS serviceType,
+  c.id AS contactId, c.name AS contactName, c.company AS contactCompany, sv.id AS serviceId, sv.name AS serviceName, sv.type AS serviceType,
   p.category, p.note, p.created_at AS createdAt,
   s.description AS saleDescription, m.name AS materialName, m.unit AS materialUnit, pu.quantity AS purchaseQty
 ${LEDGER_FROM}`;
@@ -67,7 +67,7 @@ function ledgerWhere(q: LedgerQuery): Where {
   if (q.method && q.method !== 'all') where.add('p.method = ?', q.method);
   if (q.serviceId) where.add('sv.id = ?', q.serviceId);
   if (q.contactId) where.add('c.id = ?', q.contactId);
-  where.search(['c.name', 'sv.name', 'm.name', 's.description', 'p.category', 'p.note'], q.search);
+  where.search(['c.name', 'c.company', 'sv.name', 'm.name', 's.description', 'p.category', 'p.note'], q.search);
   return where;
 }
 
@@ -302,7 +302,7 @@ export function openBills(db: AppDatabase): OpenBills {
   const receivables = db
     .all<Omit<OpenBill, 'overdue' | 'balance' | 'kind'> & { saleDescription: string | null }>(
       `SELECT s.id, s.sale_date AS date, s.due_date AS dueDate, sv.name AS serviceName, s.description AS saleDescription,
-         b.id AS contactId, b.name AS contactName, b.phone AS contactPhone, s.total, s.paid, '' AS description
+         b.id AS contactId, b.name AS contactName, b.company AS contactCompany, b.phone AS contactPhone, s.total, s.paid, '' AS description
        FROM sales_v s JOIN services sv ON sv.id = s.service_id LEFT JOIN contacts b ON b.id = s.buyer_id
        WHERE s.total - s.paid > 0
        ORDER BY COALESCE(s.due_date, s.sale_date), s.id`,
@@ -320,7 +320,7 @@ export function openBills(db: AppDatabase): OpenBills {
   const payables = db
     .all<Omit<OpenBill, 'overdue' | 'balance' | 'kind'> & { materialName: string; unit: string; quantity: number }>(
       `SELECT p.id, p.order_date AS date, p.due_date AS dueDate, sv.name AS serviceName, m.name AS materialName, m.unit,
-         p.quantity, c.id AS contactId, c.name AS contactName, c.phone AS contactPhone, p.total, p.paid, '' AS description
+         p.quantity, c.id AS contactId, c.name AS contactName, c.company AS contactCompany, c.phone AS contactPhone, p.total, p.paid, '' AS description
        FROM purchases_v p JOIN materials m ON m.id = p.material_id
        LEFT JOIN contacts c ON c.id = p.supplier_id LEFT JOIN services sv ON sv.id = p.service_id
        WHERE p.total - p.paid > 0

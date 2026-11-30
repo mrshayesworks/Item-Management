@@ -194,6 +194,12 @@ const MIGRATIONS: ((db: AppDatabase) => void)[] = [
         FROM purchases pu;
     `);
   },
+
+  // v2 — company of a contact, shown with the name and the phone (for example the company of a seller).
+  // The email column is no longer used (the program is local), but it is kept so old data stays readable.
+  (db) => {
+    db.exec('ALTER TABLE contacts ADD COLUMN company TEXT');
+  },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;

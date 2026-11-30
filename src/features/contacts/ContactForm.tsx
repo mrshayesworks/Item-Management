@@ -17,7 +17,7 @@ interface ContactFormProps {
   onSaved?: (contact: Contact) => void;
 }
 
-const empty = (name = '', role: ContactRole = 'buyer') => ({ name, role, job: '', phone: '', email: '', address: '', notes: '' });
+const empty = (name = '', role: ContactRole = 'buyer') => ({ name, role, company: '', job: '', phone: '', address: '', notes: '' });
 
 export function ContactForm({ open, onClose, contact, initialName, defaultRole = 'buyer', onSaved }: ContactFormProps) {
   const t = useT();
@@ -31,9 +31,9 @@ export function ContactForm({ open, onClose, contact, initialName, defaultRole =
       ? {
           name: contact.name,
           role: contact.role,
+          company: contact.company ?? '',
           job: contact.job ?? '',
           phone: contact.phone ?? '',
-          email: contact.email ?? '',
           address: contact.address ?? '',
           notes: contact.notes ?? '',
         }
@@ -100,14 +100,14 @@ export function ContactForm({ open, onClose, contact, initialName, defaultRole =
           />
         </Field>
         <div className="grid grid-cols-2 gap-4">
+          <Field label={t('Company')} error={errors.company}>
+            <Input value={form.company} onChange={(e) => set({ company: e.target.value })} invalid={!!errors.company} placeholder={t('Shop or company name')} />
+          </Field>
           <Field label={t('Phone')} error={errors.phone}>
             <Input value={form.phone} onChange={(e) => set({ phone: e.target.value })} placeholder="+1 555 0100" />
           </Field>
-          <Field label={t('Email')} error={errors.email}>
-            <Input value={form.email} onChange={(e) => set({ email: e.target.value })} invalid={!!errors.email} placeholder="name@example.com" />
-          </Field>
         </div>
-        <Field label={t('Job / company')} error={errors.job}>
+        <Field label={t('Job')} error={errors.job}>
           <Input value={form.job} onChange={(e) => set({ job: e.target.value })} placeholder={t('e.g. Vegetable supplier, Teacher, Event planner')} />
         </Field>
         <Field label={t('Address')} error={errors.address}>

@@ -98,6 +98,7 @@ function useTopics(): Topic[] {
         t('Click “Receive” when a customer pays you, or “Pay” when you pay a seller.'),
         t('Enter the amount. It can be only a part of what is owed.'),
         t('Late bills are marked “Overdue” in red, also on the Home screen.'),
+        t('To change or delete rent, salaries and other costs: open “Transactions”, choose “Other income / expenses” and click the line.'),
       ],
       tip: t('Rent, salaries and other costs are recorded with “Other income / expense” in Transactions.'),
     },

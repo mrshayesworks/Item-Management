@@ -109,7 +109,12 @@ export function SimilarNames({
       if (kind === 'materials') rows = (await api('materials.list', { search: debounced })).map((m) => ({ id: m.id, name: m.name, extra: m.unit }));
       if (kind === 'services')
         rows = (await api('services.list', { search: debounced, includeInactive: true })).map((s) => ({ id: s.id, name: s.name }));
-      if (kind === 'contacts') rows = (await api('contacts.list', { search: debounced })).map((c) => ({ id: c.id, name: c.name, extra: c.phone }));
+      if (kind === 'contacts')
+        rows = (await api('contacts.list', { search: debounced })).map((c) => ({
+          id: c.id,
+          name: c.name,
+          extra: [c.company, c.phone].filter(Boolean).join(' · ') || null,
+        }));
       if (cancelled) return;
       setItems(
         rows

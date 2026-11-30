@@ -6,6 +6,7 @@ import {
   BarChart3,
   CalendarDays,
   ChefHat,
+  ChevronRight,
   ClipboardList,
   Coins,
   Info,
@@ -33,6 +34,7 @@ import { GROUP_WORDS, useFormat, useT } from '@/lib/i18n';
 import { useCompactMoney, useMoney } from '@/lib/settings';
 import { StockCountForm } from '../materials/StockForms';
 import { useServiceOptions } from '../shared/pickers';
+import { showOtherPayments } from '../transactions/TransactionsPage';
 
 type Tab = 'overview' | 'services' | 'restaurant';
 type Period = { from: string; to: string; groupBy: GroupBy };
@@ -92,13 +94,37 @@ export function AnalysisPage() {
   );
 }
 
-function PnlRow({ label, value, hint, strong, sign }: { label: string; value: string; hint?: string; strong?: boolean; sign?: '+' | '−' | '=' }) {
+function PnlRow({
+  label,
+  value,
+  hint,
+  strong,
+  sign,
+  onOpen,
+  openLabel,
+}: {
+  label: string;
+  value: string;
+  hint?: string;
+  strong?: boolean;
+  sign?: '+' | '−' | '=';
+  /** Makes the label a link to the records behind the amount. */
+  onOpen?: () => void;
+  openLabel?: string;
+}) {
   return (
     <div className={cn('flex items-start justify-between gap-3 py-2.5', strong && 'border-t border-slate-200')}>
       <div className="min-w-0">
         <div className={cn('flex items-center gap-2', strong ? 'font-semibold text-slate-900' : 'text-slate-700')}>
           {sign && <span className="w-3 text-center text-slate-400">{sign}</span>}
-          {label}
+          {onOpen ? (
+            <button type="button" onClick={onOpen} title={openLabel} className="group inline-flex items-center gap-0.5 text-left text-brand-700 hover:underline">
+              {label}
+              <ChevronRight size={15} className="shrink-0 opacity-60 group-hover:opacity-100" aria-hidden />
+            </button>
+          ) : (
+            label
+          )}
         </div>
         {hint && <div className="ml-5 text-xs text-slate-500">{hint}</div>}
       </div>
@@ -160,8 +186,21 @@ function OverviewTab({ data }: { data: AnalysisOverview }) {
           <PnlRow label={t('Revenue (sales)')} value={money(tot.revenue)} />
           <PnlRow sign="−" label={t('Cost of materials used')} value={money(tot.materialCost)} hint={t('Normal: materials on each sale · Restaurant: food cost')} />
           <PnlRow sign="=" strong label={t('Gross profit')} value={money(tot.grossProfit)} />
-          <PnlRow sign="+" label={t('Other income')} value={money(tot.otherIncome)} />
-          <PnlRow sign="−" label={t('Other expenses')} value={money(tot.otherExpenses)} hint={t('Rent, salaries, electricity…')} />
+          <PnlRow
+            sign="+"
+            label={t('Other income')}
+            value={money(tot.otherIncome)}
+            onOpen={() => showOtherPayments(navigate, 'in', data.period.from, data.period.to)}
+            openLabel={t('See all')}
+          />
+          <PnlRow
+            sign="−"
+            label={t('Other expenses')}
+            value={money(tot.otherExpenses)}
+            hint={t('Rent, salaries, electricity…')}
+            onOpen={() => showOtherPayments(navigate, 'out', data.period.from, data.period.to)}
+            openLabel={t('See all')}
+          />
           <PnlRow sign="=" strong label={t('Net profit')} value={money(tot.netProfit)} />
           <div className="mt-3 space-y-1 rounded-xl bg-slate-50 p-3 text-sm text-slate-600">
             <div className="flex justify-between gap-2">
@@ -303,7 +342,7 @@ function ServicesTab({ data }: { data: AnalysisOverview }) {
               {rows.map((r) => (
                 <tr key={r.serviceId} className="row-link" onClick={() => navigate(`/services/${r.serviceId}`)}>
                   <td className="max-w-[14rem]">
-                    <div className="truncate font-medium text-slate-900">{r.serviceName}</div>
+                    <div className="line-clamp-2 break-words font-medium text-slate-900">{r.serviceName}</div>
                     <div className="mt-0.5 flex items-center gap-1.5">
                       <TypeBadge type={r.serviceType} />
                       {!r.isActive && <Badge tone="amber">{t('Not offered')}</Badge>}

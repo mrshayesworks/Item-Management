@@ -1,4 +1,4 @@
-import { ArrowLeft, HandCoins, Mail, MapPin, Pencil, Phone, Plus, ReceiptText, ShoppingCart, Trash2, Wallet } from 'lucide-react';
+import { ArrowLeft, Building2, HandCoins, MapPin, Pencil, Phone, Plus, ReceiptText, ShoppingCart, Trash2, Wallet } from 'lucide-react';
 import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { Button } from '@/components/ui/Button';
@@ -59,6 +59,12 @@ export function ContactDetailPage() {
         subtitle={
           <span className="flex flex-wrap items-center gap-2">
             <RoleBadge role={c.role} />
+            {c.company && (
+              <span className="inline-flex items-center gap-1 font-medium text-slate-700">
+                <Building2 size={15} className="text-slate-400" aria-hidden />
+                {c.company}
+              </span>
+            )}
             {c.job && <span>{c.job}</span>}
           </span>
         }
@@ -90,10 +96,6 @@ export function ContactDetailPage() {
             <li className="flex items-start gap-3">
               <Phone size={17} className="mt-0.5 text-slate-400" />
               <span>{c.phone ?? <span className="text-slate-400">{t('No phone')}</span>}</span>
-            </li>
-            <li className="flex items-start gap-3">
-              <Mail size={17} className="mt-0.5 text-slate-400" />
-              <span className="break-all">{c.email ?? <span className="text-slate-400">{t('No email')}</span>}</span>
             </li>
             <li className="flex items-start gap-3">
               <MapPin size={17} className="mt-0.5 text-slate-400" />

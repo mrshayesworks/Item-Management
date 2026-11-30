@@ -29,6 +29,7 @@ import { useQuery } from '@/lib/hooks';
 import { useFormat, useT } from '@/lib/i18n';
 import { useCompactMoney, useMoney, useSettings } from '@/lib/settings';
 import { useActions } from '../actions/ActionsProvider';
+import { contactLabel } from '../shared/contact';
 import { PurchasesTable, SalesTable } from '../shared/tables';
 
 function QuickAction({ icon: Icon, title, text, onClick, tone }: { icon: LucideIcon; title: string; text: string; onClick: () => void; tone: string }) {
@@ -261,7 +262,7 @@ export function DashboardPage() {
                     >
                       <span className={cn('h-2 w-2 shrink-0 rounded-full', b.kind === 'sale' ? 'bg-amber-500' : 'bg-rose-500')} />
                       <span className="min-w-0 flex-1">
-                        <span className="block truncate text-sm font-medium text-slate-800">{b.contactName ?? b.description}</span>
+                        <span className="block truncate text-sm font-medium text-slate-800">{contactLabel(b.contactName, b.contactCompany) ?? b.description}</span>
                         <span className="block truncate text-xs text-slate-500">
                           {b.kind === 'sale' ? t('Owes you · due {date}', { date: f.date(b.dueDate) }) : t('You owe · due {date}', { date: f.date(b.dueDate) })}
                         </span>

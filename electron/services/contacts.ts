@@ -17,7 +17,7 @@ import { listSales } from './sales';
 const ROLE_VALUES = CONTACT_ROLES.map((r) => r.value);
 
 const CONTACT_SQL = `
-SELECT c.id, c.name, c.role, c.job, c.phone, c.email, c.address, c.notes,
+SELECT c.id, c.name, c.role, c.company, c.job, c.phone, c.address, c.notes,
   c.created_at AS createdAt, c.updated_at AS updatedAt,
   COALESCE(sa.cnt, 0) AS salesCount, COALESCE(sa.total, 0) AS salesTotal, COALESCE(sa.paid, 0) AS received,
   COALESCE(pu.cnt, 0) AS purchasesCount, COALESCE(pu.total, 0) AS purchasesTotal, COALESCE(pu.paid, 0) AS paid,
@@ -54,12 +54,12 @@ export function listContacts(db: AppDatabase, q: ContactQuery = {}): ContactList
   const where = new Where();
   if (q.role === 'buyer') where.add("c.role IN ('buyer','both')");
   if (q.role === 'seller') where.add("c.role IN ('seller','both')");
-  where.search(['c.name', 'c.job', 'c.phone', 'c.email', 'c.address', 'c.notes'], q.search);
+  where.search(['c.name', 'c.company', 'c.job', 'c.phone', 'c.address', 'c.notes'], q.search);
   return db.all<ContactRow>(`${CONTACT_SQL} ${where} ORDER BY c.name COLLATE NOCASE`, where.params).map(mapContact);
 }
 
 export function contactOptions(db: AppDatabase): ContactOption[] {
-  return db.all<ContactOption>('SELECT id, name, role, phone, job FROM contacts ORDER BY name COLLATE NOCASE');
+  return db.all<ContactOption>('SELECT id, name, role, company, phone, job FROM contacts ORDER BY name COLLATE NOCASE');
 }
 
 export function getContact(db: AppDatabase, id: number): ContactDetail {
@@ -77,19 +77,18 @@ function validateContact(input: ContactInput) {
   const v = new Validator();
   const name = v.text('name', input.name, { label: 'Name', required: true, max: 120 });
   const role = v.oneOf<ContactRole>('role', input.role ?? 'buyer', ROLE_VALUES, msg('Type'));
-  const job = v.text('job', input.job, { label: 'Job / company', max: 120 });
+  const company = v.text('company', input.company, { label: 'Company', max: 120 });
+  const job = v.text('job', input.job, { label: 'Job', max: 120 });
   const phone = v.text('phone', input.phone, { label: 'Phone', max: 60 });
-  const email = v.text('email', input.email, { label: 'Email', max: 120 });
-  if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) v.fail('email', tr('This email address does not look right.'));
   const address = v.text('address', input.address, { label: 'Address', max: 300 });
   const notes = v.text('notes', input.notes, { label: 'Notes', max: 2000 });
   v.check();
-  return { name: name as string, role, job, phone, email, address, notes };
+  return { name: name as string, role, company, job, phone, address, notes };
 }
 
 function checkDuplicate(db: AppDatabase, name: string, phone: string | null, excludeId: number, force?: boolean): void {
-  const same = db.all<{ id: number; name: string; phone: string | null }>(
-    'SELECT id, name, phone FROM contacts WHERE name_key = ? AND id != ?',
+  const same = db.all<{ id: number; name: string; company: string | null; phone: string | null }>(
+    'SELECT id, name, company, phone FROM contacts WHERE name_key = ? AND id != ?',
     [normalizeKey(name), excludeId],
   );
   if (!same.length) return;
@@ -108,7 +107,10 @@ function checkDuplicate(db: AppDatabase, name: string, phone: string | null, exc
       'POSSIBLE_DUPLICATE',
       tr('A contact named "{name}" already exists. Is this a different person?', { name: same[0].name }),
       undefined,
-      same.map((c) => ({ id: c.id, label: c.phone ? `${c.name} (${c.phone})` : c.name })),
+      same.map((c) => {
+        const extra = [c.company, c.phone].filter(Boolean).join(', ');
+        return { id: c.id, label: extra ? `${c.name} (${extra})` : c.name };
+      }),
     );
   }
 }
@@ -116,7 +118,7 @@ function checkDuplicate(db: AppDatabase, name: string, phone: string | null, exc
 function readContact(db: AppDatabase, id: number): Contact {
   return requireRow(
     db.get<Contact>(
-      `SELECT id, name, role, job, phone, email, address, notes, created_at AS createdAt, updated_at AS updatedAt
+      `SELECT id, name, role, company, job, phone, address, notes, created_at AS createdAt, updated_at AS updatedAt
        FROM contacts WHERE id = ?`,
       [id],
     ),
@@ -131,9 +133,9 @@ export function createContact(db: AppDatabase, input: ContactInput): Contact {
   const id = db.transaction(
     () =>
       db.run(
-        `INSERT INTO contacts (name, name_key, role, job, phone, email, address, notes, created_at, updated_at)
+        `INSERT INTO contacts (name, name_key, role, company, job, phone, address, notes, created_at, updated_at)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        [c.name, normalizeKey(c.name), c.role, c.job, c.phone, c.email, c.address, c.notes, now, now],
+        [c.name, normalizeKey(c.name), c.role, c.company, c.job, c.phone, c.address, c.notes, now, now],
       ).lastInsertId,
   );
   return readContact(db, id);
@@ -145,9 +147,9 @@ export function updateContact(db: AppDatabase, id: number, input: ContactInput):
   checkDuplicate(db, c.name, c.phone, id, input.force);
   db.transaction(() => {
     db.run(
-      `UPDATE contacts SET name = ?, name_key = ?, role = ?, job = ?, phone = ?, email = ?, address = ?, notes = ?, updated_at = ?
+      `UPDATE contacts SET name = ?, name_key = ?, role = ?, company = ?, job = ?, phone = ?, address = ?, notes = ?, updated_at = ?
        WHERE id = ?`,
-      [c.name, normalizeKey(c.name), c.role, c.job, c.phone, c.email, c.address, c.notes, nowIso(), id],
+      [c.name, normalizeKey(c.name), c.role, c.company, c.job, c.phone, c.address, c.notes, nowIso(), id],
     );
   });
   return readContact(db, id);

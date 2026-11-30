@@ -58,9 +58,9 @@ export interface BackupInfo {
 export interface ContactInput {
   name: string;
   role: ContactRole;
+  company?: string | null;
   job?: string | null;
   phone?: string | null;
-  email?: string | null;
   address?: string | null;
   notes?: string | null;
   force?: boolean;
@@ -70,9 +70,9 @@ export interface Contact {
   id: number;
   name: string;
   role: ContactRole;
+  company: string | null;
   job: string | null;
   phone: string | null;
-  email: string | null;
   address: string | null;
   notes: string | null;
   createdAt: string;
@@ -104,6 +104,7 @@ export interface ContactOption {
   id: number;
   name: string;
   role: ContactRole;
+  company: string | null;
   phone: string | null;
   job: string | null;
 }
@@ -154,6 +155,7 @@ export interface Material {
 
 export interface MaterialListItem extends Material {
   supplierName: string | null;
+  supplierCompany: string | null;
   supplierPhone: string | null;
   serviceName: string | null;
   serviceType: ServiceType | null;
@@ -245,6 +247,7 @@ export interface PurchaseListItem {
   unit: string;
   supplierId: number | null;
   supplierName: string | null;
+  supplierCompany: string | null;
   supplierPhone: string | null;
   serviceId: number | null;
   serviceName: string | null;
@@ -388,9 +391,11 @@ export interface SaleListItem {
   saleDate: string;
   buyerId: number | null;
   buyerName: string | null;
+  buyerCompany: string | null;
   buyerPhone: string | null;
   sellerId: number | null;
   sellerName: string | null;
+  sellerCompany: string | null;
   description: string | null;
   quantity: number;
   unitPrice: number;
@@ -491,6 +496,7 @@ export interface LedgerItem {
   purchaseId: number | null;
   contactId: number | null;
   contactName: string | null;
+  contactCompany: string | null;
   serviceId: number | null;
   serviceName: string | null;
   serviceType: ServiceType | null;
@@ -558,6 +564,7 @@ export interface OpenBill {
   serviceName: string | null;
   contactId: number | null;
   contactName: string | null;
+  contactCompany: string | null;
   contactPhone: string | null;
   total: number;
   paid: number;
