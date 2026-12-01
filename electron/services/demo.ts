@@ -50,13 +50,14 @@ export function seedDemoData(db: AppDatabase, todayDate: string = today()): void
     // ------------------------------------------------------------ contacts
     const c = (name: string, role: 'buyer' | 'seller' | 'both', job: string, phone: string, extra: Record<string, string> = {}) =>
       createContact(db, { name, role, job, phone, ...extra, force: true }).id;
-    const metro = c(tr('Metro Wholesale'), 'seller', tr('Wholesale grocery'), '+1 555 0102', { address: '12 Market Road' });
-    const freshFarm = c(tr('Fresh Farm Co.'), 'seller', tr('Vegetable & fruit supplier'), '+1 555 0101', { email: 'orders@freshfarm.example' });
-    const ocean = c(tr('Ocean Catch Ltd.'), 'seller', tr('Fish & seafood'), '+1 555 0103');
-    const mill = c(tr('Golden Mill Supply'), 'seller', tr('Flour & baking supplies'), '+1 555 0104');
+    // Sellers: the person you deal with, and their company.
+    const metro = c('David Brown', 'seller', tr('Sales representative'), '+1 555 0102', { company: tr('Metro Wholesale'), address: '12 Market Road' });
+    const freshFarm = c('Tom Becker', 'seller', tr('Owner'), '+1 555 0101', { company: tr('Fresh Farm Co.') });
+    const ocean = c('Peter Novak', 'seller', tr('Sales representative'), '+1 555 0103', { company: tr('Ocean Catch Ltd.') });
+    const mill = c('Mark Evans', 'seller', tr('Owner'), '+1 555 0104', { company: tr('Golden Mill Supply') });
     const coop = c(tr('Green Valley Coop'), 'both', tr('Farm cooperative'), '+1 555 0105', { notes: tr('Sells us eggs, orders catering for their events.') });
     const school = c(tr('City School'), 'buyer', tr('School canteen'), '+1 555 0201', { address: '45 Park Avenue' });
-    const events = c(tr('Bright Events'), 'buyer', tr('Event planner'), '+1 555 0202', { email: 'hello@brightevents.example' });
+    const events = c(tr('Bright Events'), 'buyer', tr('Event planner'), '+1 555 0202');
     const anna = c('Anna Smith', 'buyer', tr('Teacher'), '+1 555 0301');
     const john = c('John Miller', 'buyer', tr('Engineer'), '+1 555 0302');
     const maria = c('Maria Garcia', 'buyer', tr('Shop owner'), '+1 555 0303');
@@ -234,7 +235,8 @@ export function seedDemoData(db: AppDatabase, todayDate: string = today()): void
         purchase('eggs', d, 180, { method: 'cash' });
         purchase('butter', d, 6, { service: cake, method: 'card' });
         purchase('cream', d, 8, { service: cake, method: 'card' });
-        purchase('cchicken', d, Math.round(26 * f()), { service: catering, method: 'cash' });
+        // Enough for the catering events and the weekly lunch boxes, so the estimated stock stays positive.
+        purchase('cchicken', d, Math.round(42 * f()), { service: catering, method: 'cash' });
         purchase('boxes', d, 400, { method: 'bill', paid: age < 25 ? 'none' : 'full', dueDays: 30 });
       }
     }

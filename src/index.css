@@ -96,8 +96,27 @@
   .table-base {
     @apply w-full border-separate border-spacing-0 text-sm;
   }
-  .table-base thead th {
-    @apply whitespace-nowrap border-b border-slate-200 bg-slate-50 px-4 py-2.5 text-left text-xs font-semibold uppercase tracking-wide text-slate-500;
+  /* :where() keeps this rule weak, so a heading with text-right (numbers) or num lines up with its values.
+     Headings may wrap to two lines when a table needs the room (narrow windows, long words). */
+  .table-base :where(thead th) {
+    @apply border-b border-slate-200 bg-slate-50 px-3 py-2.5 text-left align-bottom text-xs font-semibold uppercase tracking-wide text-slate-500;
+  }
+  .table-base thead th.num {
+    @apply text-right;
+  }
+  .table-base :where(th, td):first-child {
+    @apply pl-4;
+  }
+  /* The column with the buttons (edit, delete, pay…) stays at the right edge, also when a wide
+     table has to scroll sideways on a small screen or in a language with long words. */
+  .table-base .col-actions {
+    @apply sticky right-0 z-[1] bg-white;
+  }
+  .table-base thead th.col-actions {
+    @apply bg-slate-50;
+  }
+  .table-base tbody tr.row-link:hover td.col-actions {
+    background-color: #f7f8ff;
   }
   .table-base thead th:first-child {
     @apply rounded-tl-2xl;
@@ -106,7 +125,7 @@
     @apply rounded-tr-2xl;
   }
   .table-base tbody td {
-    @apply border-b border-slate-100 px-4 py-3 align-middle;
+    @apply border-b border-slate-100 px-3 py-3 align-middle;
   }
   .table-base tbody tr:last-child td {
     @apply border-b-0;
@@ -115,7 +134,7 @@
     @apply cursor-pointer transition-colors hover:bg-brand-50/50;
   }
   .table-base tfoot td {
-    @apply border-t border-slate-200 bg-slate-50 px-4 py-2.5 font-semibold text-slate-700;
+    @apply border-t border-slate-200 bg-slate-50 px-3 py-2.5 font-semibold text-slate-700;
   }
   .num {
     @apply whitespace-nowrap text-right tabular-nums;

@@ -2,15 +2,16 @@ import { EXPENSE_CATEGORIES, INCOME_CATEGORIES, type PaymentMethod } from '@shar
 import { todayLocal } from '@shared/dates';
 import { centsToInput, parseMoney } from '@shared/money';
 import type { Direction, Payment } from '@shared/types';
-import { ArrowDownLeft, ArrowUpRight, HandCoins } from 'lucide-react';
+import { ArrowDownLeft, ArrowUpRight, HandCoins, Trash2 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/Button';
-import { LoadingBlock } from '@/components/ui/Feedback';
+import { LoadingBlock, useConfirm, useToast } from '@/components/ui/Feedback';
 import { Field, Input, MoneyInput, PaymentMethodPicker, SegmentedControl, Select, Suggestions } from '@/components/ui/Form';
 import { CancelButton, Modal } from '@/components/ui/Overlay';
-import { api } from '@/lib/api';
+import { api, errorMessage } from '@/lib/api';
 import { useFormat, useT } from '@/lib/i18n';
 import { useMoney, useSettings } from '@/lib/settings';
+import { contactLabel } from '../shared/contact';
 import { FormError, useSubmit } from '../shared/forms';
 import { ContactPicker, useServiceOptions } from '../shared/pickers';
 
@@ -60,7 +61,7 @@ export function BillPaymentForm({
         const s = await api('sales.get', saleId);
         return {
           title: `${s.serviceName}${s.description ? ` — ${s.description}` : ''}`,
-          who: s.buyerName,
+          who: contactLabel(s.buyerName, s.buyerCompany),
           date: s.saleDate,
           total: s.total,
           paid: s.paid,
@@ -69,7 +70,7 @@ export function BillPaymentForm({
       }
       if (purchaseId) {
         const p = await api('purchases.get', purchaseId);
-        return { title: `${p.materialName} (${p.quantity} ${p.unit})`, who: p.supplierName, date: p.orderDate, total: p.total, paid: p.paid, method: p.paymentMethod };
+        return { title: `${p.materialName} (${p.quantity} ${p.unit})`, who: contactLabel(p.supplierName, p.supplierCompany), date: p.orderDate, total: p.total, paid: p.paid, method: p.paymentMethod };
       }
       return null;
     };
@@ -191,6 +192,11 @@ export function OtherTransactionForm({
 }) {
   const { settings } = useSettings();
   const t = useT();
+  const f = useFormat();
+  const money = useMoney();
+  const confirm = useConfirm();
+  const toast = useToast();
+  const [deleting, setDeleting] = useState(false);
   const { data: services } = useServiceOptions();
   const blank = {
     direction: initialDirection,
@@ -248,6 +254,26 @@ export function OtherTransactionForm({
     if (saved) onClose();
   };
 
+  const remove = async () => {
+    if (!payment) return;
+    const ok = await confirm({
+      title: t('Delete this payment?'),
+      message: t('{amount} on {date} will be removed from your records.', { amount: money(payment.amount), date: f.date(payment.paymentDate) }),
+      confirmText: t('Delete payment'),
+    });
+    if (!ok) return;
+    setDeleting(true);
+    try {
+      await api('payments.delete', payment.id);
+      toast.success(t('Payment deleted'));
+      onClose();
+    } catch (err) {
+      toast.error(t('Could not delete'), errorMessage(err));
+    } finally {
+      setDeleting(false);
+    }
+  };
+
   return (
     <Modal
       open={open}
@@ -259,6 +285,11 @@ export function OtherTransactionForm({
       description={t('Money that is not a sale or a material order, for example rent, salaries or a refund.')}
       footer={
         <>
+          {payment && (
+            <Button variant="ghost" icon={Trash2} className="text-rose-600 hover:bg-rose-50" loading={deleting} onClick={() => void remove()}>
+              {t('Delete')}
+            </Button>
+          )}
           <FormError message={formError} />
           <CancelButton />
           <Button variant="primary" loading={saving} onClick={() => void save()}>

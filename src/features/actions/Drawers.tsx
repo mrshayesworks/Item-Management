@@ -10,6 +10,7 @@ import { cn } from '@/lib/cn';
 import { useQuery } from '@/lib/hooks';
 import { useFormat, useT } from '@/lib/i18n';
 import { useMoney } from '@/lib/settings';
+import { contactLabel } from '../shared/contact';
 import { useActions } from './ActionsProvider';
 
 function AmountSummary({ total, paid, balance, inbound }: { total: number; paid: number; balance: number; inbound: boolean }) {
@@ -168,6 +169,7 @@ export function SaleDrawer({ saleId, onClose }: { saleId: number | null; onClose
                   <span className="text-slate-400">{current.serviceType === 'restaurant' ? t('Not tracked (restaurant)') : t('Not recorded')}</span>
                 ),
               },
+              ...(current.buyerId ? [{ label: t('Company'), value: current.buyerCompany ?? '—' }] : []),
               { label: t('Phone'), value: current.buyerPhone ?? '—' },
               { label: t('Quantity × price'), value: `${f.qty(current.quantity)} × ${money(current.unitPrice)}` },
               { label: t('Discount'), value: current.discount ? money(current.discount) : '—' },
@@ -176,7 +178,7 @@ export function SaleDrawer({ saleId, onClose }: { saleId: number | null; onClose
                 label: t('Pay-by date'),
                 value: current.dueDate ? <span className={current.overdue ? 'font-medium text-rose-700' : ''}>{f.date(current.dueDate)}</span> : '—',
               },
-              { label: t('Seller / provider'), value: current.sellerName ?? '—' },
+              { label: t('Seller / provider'), value: contactLabel(current.sellerName, current.sellerCompany) ?? '—' },
               { label: t('Receipt / reference no.'), value: current.reference ?? '—' },
               ...(current.notes ? [{ label: t('Notes'), value: current.notes, wide: true }] : []),
               { label: t('Recorded'), value: f.dateTime(current.createdAt), wide: true },
@@ -324,6 +326,7 @@ export function PurchaseDrawer({ purchaseId, onClose }: { purchaseId: number | n
                   '—'
                 ),
               },
+              { label: t('Company'), value: p.supplierCompany ?? '—' },
               { label: t('Seller phone'), value: p.supplierPhone ?? '—' },
               { label: t('Used for'), value: p.serviceName ?? t('General') },
               { label: t('Payment method'), value: <MethodLabel method={p.paymentMethod} /> },

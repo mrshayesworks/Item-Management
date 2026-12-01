@@ -27,7 +27,11 @@ import { useFormat, useT } from '@/lib/i18n';
 import { useMoney } from '@/lib/settings';
 import { useActions } from '../actions/ActionsProvider';
 import { useServiceOptions } from '../shared/pickers';
+import { ContactCell } from '../shared/contact';
 import { PurchasesTable, centsToNumber, useCsvExport } from '../shared/tables';
+
+/** Non-breaking spaces inside a date, so a small grey line can wrap before the date but not inside it. */
+const keepTogether = (text: string) => text.replace(/ /g, '\u00a0');
 import { MaterialForm } from './MaterialForm';
 import { StockCountForm } from './StockForms';
 
@@ -185,6 +189,7 @@ function MaterialsList({ onEdit, onNew }: { onEdit: (m: MaterialListItem) => voi
                 t('Bought (money)'),
                 t('Unpaid'),
                 t('Usual seller'),
+                t('Company'),
                 t('Seller phone'),
                 t('Used for'),
                 t('Last order'),
@@ -201,6 +206,7 @@ function MaterialsList({ onEdit, onNew }: { onEdit: (m: MaterialListItem) => voi
                 centsToNumber(m.purchasesTotal),
                 centsToNumber(m.unpaidTotal),
                 m.supplierName,
+                m.supplierCompany,
                 m.supplierPhone,
                 m.serviceName,
                 m.lastOrderDate,
@@ -245,8 +251,9 @@ function MaterialsList({ onEdit, onNew }: { onEdit: (m: MaterialListItem) => voi
                   <th>{t('Usual seller')}</th>
                   <th>{t('Used for')}</th>
                   <th className="text-right">{t('Unpaid')}</th>
-                  <th>{t('Last order')}</th>
-                  <th className="w-28" />
+                  {/* Hidden on narrow windows (e.g. 1366 px laptops) so the table fits; shown on the material page. */}
+                  <th className="hidden min-[1440px]:table-cell">{t('Last order')}</th>
+                  <th className="col-actions w-28" />
                 </tr>
               </thead>
               <tbody>
@@ -263,7 +270,7 @@ function MaterialsList({ onEdit, onNew }: { onEdit: (m: MaterialListItem) => voi
                         <>
                           <span className="font-medium text-slate-900">{money(m.currentPrice)}</span>
                           <PriceTrend current={m.currentPrice} previous={m.previousPrice} />
-                          <div className="text-xs text-slate-400">{t('since {date}', { date: f.date(m.priceDate) })}</div>
+                          <div className="whitespace-normal text-xs text-slate-400">{t('since {date}', { date: keepTogether(f.date(m.priceDate)) })}</div>
                         </>
                       ) : (
                         <span className="text-slate-400">—</span>
@@ -273,17 +280,12 @@ function MaterialsList({ onEdit, onNew }: { onEdit: (m: MaterialListItem) => voi
                       <span className={cn('font-medium', m.stockQty < 0 ? 'text-rose-600' : 'text-slate-800')}>
                         {f.qty(m.stockQty)} {m.unit}
                       </span>
-                      {m.lastCountDate && <div className="text-xs text-slate-400">{t('counted {date}', { date: f.date(m.lastCountDate) })}</div>}
+                      {m.lastCountDate && (
+                        <div className="whitespace-normal text-xs text-slate-400">{t('counted {date}', { date: keepTogether(f.date(m.lastCountDate)) })}</div>
+                      )}
                     </td>
                     <td className="max-w-[12rem]">
-                      {m.supplierName ? (
-                        <>
-                          <div className="truncate">{m.supplierName}</div>
-                          {m.supplierPhone && <div className="truncate text-xs text-slate-500">{m.supplierPhone}</div>}
-                        </>
-                      ) : (
-                        <span className="text-slate-400">—</span>
-                      )}
+                      <ContactCell name={m.supplierName} company={m.supplierCompany} phone={m.supplierPhone} />
                     </td>
                     <td className="max-w-[11rem]">
                       {m.serviceName ? (
@@ -296,8 +298,8 @@ function MaterialsList({ onEdit, onNew }: { onEdit: (m: MaterialListItem) => voi
                       )}
                     </td>
                     <td className={cn('num', m.unpaidTotal ? 'font-medium text-rose-700' : 'text-slate-400')}>{m.unpaidTotal ? money(m.unpaidTotal) : '—'}</td>
-                    <td className="whitespace-nowrap text-slate-600">{m.lastOrderDate ? f.date(m.lastOrderDate) : '—'}</td>
-                    <td onClick={(e) => e.stopPropagation()}>
+                    <td className="hidden whitespace-nowrap text-slate-600 min-[1440px]:table-cell">{m.lastOrderDate ? f.date(m.lastOrderDate) : '—'}</td>
+                    <td className="col-actions" onClick={(e) => e.stopPropagation()}>
                       <div className="flex justify-end gap-0.5">
                         <IconButton icon={ShoppingCart} tone="brand" label={t('New order of this material')} onClick={() => actions.newPurchase({ materialId: m.id })} />
                         <IconButton icon={Pencil} label={t('Edit material')} onClick={() => onEdit(m)} />
@@ -348,6 +350,7 @@ function OrdersList() {
         t('Still owed'),
         t('Status'),
         t('Seller'),
+        t('Company'),
         t('Seller phone'),
         t('Used for'),
         t('Payment method'),
@@ -365,6 +368,7 @@ function OrdersList() {
         centsToNumber(p.balance),
         p.overdue ? t('Overdue') : p.status === 'paid' ? t('Paid') : p.status === 'partial' ? t('Partly paid') : t('Not paid'),
         p.supplierName,
+        p.supplierCompany,
         p.supplierPhone,
         p.serviceName,
         p.paymentMethod,
@@ -493,7 +497,7 @@ function StockCounts({ onNew }: { onNew: () => void }) {
                   <th>{t('Restaurant')}</th>
                   <th className="text-right">{t('Materials')}</th>
                   <th className="text-right">{t('Value')}</th>
-                  <th className="w-12" />
+                  <th className="col-actions w-12" />
                 </tr>
               </thead>
               <tbody>
@@ -503,7 +507,7 @@ function StockCounts({ onNew }: { onNew: () => void }) {
                     <td>{c.serviceName}</td>
                     <td className="num">{c.lineCount}</td>
                     <td className="num font-medium">{money(c.totalValue)}</td>
-                    <td onClick={(e) => e.stopPropagation()}>
+                    <td className="col-actions" onClick={(e) => e.stopPropagation()}>
                       <IconButton icon={Trash2} label={t('Delete count')} tone="danger" onClick={() => void remove(c.id)} />
                     </td>
                   </tr>

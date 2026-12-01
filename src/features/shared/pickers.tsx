@@ -46,8 +46,9 @@ export function ContactPicker({
       .map((c) => ({
         value: c.id,
         label: c.name,
-        hint: [c.job, c.phone].filter(Boolean).join(' · ') || null,
-        keywords: c.phone,
+        // Company and phone help to pick the right person; the job is used only for searching.
+        hint: [c.company, c.phone].filter(Boolean).join(' · ') || c.job || null,
+        keywords: [c.company, c.phone, c.job].filter(Boolean).join(' '),
         badge: <Badge tone={c.role === 'seller' ? 'amber' : c.role === 'buyer' ? 'blue' : 'gray'}>{t(contactRoleLabel(c.role))}</Badge>,
       }));
   }, [data, role, t]);

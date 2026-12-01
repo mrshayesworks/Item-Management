@@ -10,6 +10,7 @@ import { cn } from '@/lib/cn';
 import { useFormat, useT } from '@/lib/i18n';
 import { useMoney } from '@/lib/settings';
 import { useActions } from '../actions/ActionsProvider';
+import { ContactCell, contactLabel } from './contact';
 
 function TableShell({ children, className }: { children: ReactNode; className?: string }) {
   return <div className={cn('overflow-x-auto', className)}>{children}</div>;
@@ -45,13 +46,13 @@ export function SalesTable({
             {!compact && <th className="text-right">{t('Material cost')}</th>}
             {!compact && <th className="text-right">{t('Profit')}</th>}
             <th>{t('Payment')}</th>
-            {!compact && <th className="w-24" />}
+            {!compact && <th className="col-actions w-24" />}
           </tr>
         </thead>
         <tbody>
           {rows.map((s) => (
             <tr key={s.id} className="row-link" onClick={() => actions.openSale(s.id)}>
-              <td className="whitespace-nowrap text-slate-600">{f.date(s.saleDate)}</td>
+              <td className="text-slate-600">{f.date(s.saleDate)}</td>
               <td className="max-w-[18rem]">
                 {!hideService && (
                   <div className="flex items-center gap-2">
@@ -60,22 +61,17 @@ export function SalesTable({
                   </div>
                 )}
                 {(s.description || hideService) && (
-                  <div className={cn('truncate', hideService ? 'font-medium text-slate-900' : 'text-xs text-slate-500')}>
-                    {s.description || (compact ? s.buyerName : null) || '—'}
+                  <div className={cn('line-clamp-2 break-words', hideService ? 'font-medium text-slate-900' : 'text-xs text-slate-500')}>
+                    {s.description || (compact ? contactLabel(s.buyerName, s.buyerCompany) : null) || '—'}
                   </div>
                 )}
-                {compact && !hideService && s.buyerName && <div className="truncate text-xs text-slate-500">{s.buyerName}</div>}
+                {compact && !hideService && s.buyerName && (
+                  <div className="truncate text-xs text-slate-500">{contactLabel(s.buyerName, s.buyerCompany)}</div>
+                )}
               </td>
               {!compact && (
                 <td className="max-w-[12rem]">
-                  {s.buyerName ? (
-                    <>
-                      <div className="truncate text-slate-800">{s.buyerName}</div>
-                      {s.buyerPhone && <div className="truncate text-xs text-slate-500">{s.buyerPhone}</div>}
-                    </>
-                  ) : (
-                    <span className="text-slate-400">—</span>
-                  )}
+                  <ContactCell name={s.buyerName} company={s.buyerCompany} phone={s.buyerPhone} />
                 </td>
               )}
               <td className="num font-semibold text-slate-900">
@@ -109,7 +105,7 @@ export function SalesTable({
                 </div>
               </td>
               {!compact && (
-                <td onClick={(e) => e.stopPropagation()}>
+                <td className="col-actions" onClick={(e) => e.stopPropagation()}>
                   <div className="flex justify-end gap-0.5">
                     {s.balance > 0 && (
                       <IconButton icon={HandCoins} tone="brand" label={t('Receive payment')} onClick={() => actions.addPayment({ saleId: s.id })} />
@@ -156,19 +152,19 @@ export function PurchasesTable({
             {!compact && <th>{t('Used for')}</th>}
             <th className="text-right">{t('Total')}</th>
             <th>{t('Payment')}</th>
-            {!compact && <th className="w-24" />}
+            {!compact && <th className="col-actions w-24" />}
           </tr>
         </thead>
         <tbody>
           {rows.map((p) => (
             <tr key={p.id} className="row-link" onClick={() => actions.openPurchase(p.id)}>
-              <td className="whitespace-nowrap text-slate-600">{f.date(p.orderDate)}</td>
+              <td className="text-slate-600">{f.date(p.orderDate)}</td>
               {!hideMaterial && (
                 <td className="max-w-[16rem]">
                   <div className="truncate font-medium text-slate-900">{p.materialName}</div>
                   <div className="truncate text-xs text-slate-500">
                     {f.qty(p.quantity)} {p.unit} × {money(p.unitCost)}
-                    {compact && p.supplierName ? ` · ${p.supplierName}` : ''}
+                    {compact && p.supplierName ? ` · ${contactLabel(p.supplierName, p.supplierCompany)}` : ''}
                   </div>
                 </td>
               )}
@@ -179,14 +175,7 @@ export function PurchasesTable({
               )}
               {!compact && (
                 <td className="max-w-[12rem]">
-                  {p.supplierName ? (
-                    <>
-                      <div className="truncate text-slate-800">{p.supplierName}</div>
-                      {p.supplierPhone && <div className="truncate text-xs text-slate-500">{p.supplierPhone}</div>}
-                    </>
-                  ) : (
-                    <span className="text-slate-400">—</span>
-                  )}
+                  <ContactCell name={p.supplierName} company={p.supplierCompany} phone={p.supplierPhone} />
                 </td>
               )}
               {!compact && (
@@ -213,7 +202,7 @@ export function PurchasesTable({
                 </div>
               </td>
               {!compact && (
-                <td onClick={(e) => e.stopPropagation()}>
+                <td className="col-actions" onClick={(e) => e.stopPropagation()}>
                   <div className="flex justify-end gap-0.5">
                     {p.balance > 0 && (
                       <IconButton icon={HandCoins} tone="brand" label={t('Pay this bill')} onClick={() => actions.addPayment({ purchaseId: p.id })} />
@@ -306,7 +295,9 @@ export function LedgerTable({ rows, empty }: { rows: LedgerItem[]; empty?: React
                     </div>
                   </div>
                 </td>
-                <td className="max-w-[10rem] truncate">{r.contactName ?? <span className="text-slate-400">—</span>}</td>
+                <td className="max-w-[12rem]">
+                  <ContactCell name={r.contactName} company={r.contactCompany} />
+                </td>
                 <td className="max-w-[10rem] truncate">{r.serviceName ?? <span className="text-slate-400">—</span>}</td>
                 <td>
                   <MethodLabel method={r.method} />

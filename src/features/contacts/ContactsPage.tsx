@@ -1,5 +1,5 @@
 import type { ContactListItem, ContactRole } from '@shared/types';
-import { Download, HandCoins, Pencil, Plus, Trash2, UserPlus, Users, Wallet } from 'lucide-react';
+import { Building2, Download, HandCoins, Pencil, Plus, Trash2, UserPlus, Users, Wallet } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Button, IconButton } from '@/components/ui/Button';
@@ -86,7 +86,7 @@ export function ContactsPage() {
               { value: 'seller', label: t('Sellers') },
             ]}
           />
-          <SearchInput value={search} onChange={setSearch} placeholder={t('Search name, phone, job…')} className="w-80" />
+          <SearchInput value={search} onChange={setSearch} placeholder={t('Search name, company, phone…')} className="w-80" />
           <Button
             className="ml-auto"
             icon={Download}
@@ -97,9 +97,9 @@ export function ContactsPage() {
                 [
                   t('Name'),
                   t('Type'),
-                  t('Job / company'),
+                  t('Company'),
+                  t('Job'),
                   t('Phone'),
-                  t('Email'),
                   t('Address'),
                   t('Sales to them'),
                   t('Received from them'),
@@ -112,9 +112,9 @@ export function ContactsPage() {
                 (data ?? []).map((c) => [
                   c.name,
                   c.role,
+                  c.company,
                   c.job,
                   c.phone,
-                  c.email,
                   c.address,
                   centsToNumber(c.salesTotal),
                   centsToNumber(c.received + c.otherIn),
@@ -163,7 +163,7 @@ export function ContactsPage() {
                     <th className="text-right">{t('They owe you')}</th>
                     <th className="text-right">{t('You owe them')}</th>
                     <th>{t('Last activity')}</th>
-                    <th className="w-20" />
+                    <th className="col-actions w-20" />
                   </tr>
                 </thead>
                 <tbody>
@@ -179,7 +179,12 @@ export function ContactsPage() {
                               <span className="truncate font-medium text-slate-900">{c.name}</span>
                               <RoleBadge role={c.role} />
                             </div>
-                            {c.job && <div className="truncate text-xs text-slate-500">{c.job}</div>}
+                            {(c.company || c.job) && (
+                              <div className="flex min-w-0 items-center gap-1 text-xs text-slate-500">
+                                {c.company && <Building2 size={12} className="shrink-0 text-slate-400" aria-hidden />}
+                                <span className="truncate">{[c.company, c.job].filter(Boolean).join(' · ')}</span>
+                              </div>
+                            )}
                           </div>
                         </div>
                       </td>
@@ -189,7 +194,7 @@ export function ContactsPage() {
                       <td className={cn('num', c.receivable ? 'font-semibold text-amber-700' : 'text-slate-300')}>{c.receivable ? money(c.receivable) : '—'}</td>
                       <td className={cn('num', c.payable ? 'font-semibold text-rose-700' : 'text-slate-300')}>{c.payable ? money(c.payable) : '—'}</td>
                       <td className="whitespace-nowrap text-slate-600">{c.lastActivity ? f.date(c.lastActivity) : '—'}</td>
-                      <td onClick={(e) => e.stopPropagation()}>
+                      <td className="col-actions" onClick={(e) => e.stopPropagation()}>
                         <div className="flex justify-end gap-0.5">
                           <IconButton icon={Pencil} label={t('Edit contact')} onClick={() => setForm({ open: true, contact: c })} />
                           <IconButton icon={Trash2} label={t('Delete contact')} tone="danger" onClick={() => void remove(c)} />

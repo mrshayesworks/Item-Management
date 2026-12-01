@@ -2,6 +2,7 @@ import { PAYMENT_METHODS, paymentMethodLabel, type PaymentMethod } from '@shared
 import type { Direction, OpenBill, PaymentKind } from '@shared/types';
 import { AlertTriangle, ArrowDownLeft, ArrowUpRight, Download, FileClock, HandCoins, Plus, Scale, Wallet } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import type { NavigateFunction } from 'react-router-dom';
 import { Button } from '@/components/ui/Button';
 import { ChartCard, SERIES } from '@/components/ui/Charts';
 import { DateRangePicker, GroupBySelect, SearchInput, resolveGroupBy, useDateRange, type GroupChoice } from '@/components/ui/DateRange';
@@ -14,9 +15,30 @@ import { useDebounced, useQuery, useSessionState, useTab } from '@/lib/hooks';
 import { GROUP_WORDS, useFormat, useT } from '@/lib/i18n';
 import { useCompactMoney, useMoney } from '@/lib/settings';
 import { useActions } from '../actions/ActionsProvider';
+import { ContactCell } from '../shared/contact';
 import { LedgerTable, centsToNumber, useCsvExport } from '../shared/tables';
 
 type Tab = 'ledger' | 'bills';
+
+/**
+ * Opens Transactions → All payments showing only the other income (in) or the other expenses (out) of a period,
+ * for example from the profit and loss of the Analysis screen. Each line opens to be changed or deleted.
+ */
+export function showOtherPayments(navigate: NavigateFunction, direction: Direction, from: string, to: string): void {
+  const remember = (key: string, value: unknown) => {
+    try {
+      sessionStorage.setItem(`im:${key}`, JSON.stringify(value));
+    } catch {
+      /* storage unavailable: the list opens with its usual filters */
+    }
+  };
+  remember('ledger:kind', 'other');
+  remember('ledger:direction', direction);
+  remember('ledger:method', 'all');
+  remember('ledger:search', '');
+  remember('range:tx', { preset: 'custom', from, to });
+  navigate('/transactions');
+}
 
 export function TransactionsPage() {
   const money = useMoney();
@@ -248,13 +270,14 @@ function Ledger({ from, to }: { from: string; to: string }) {
     const all = await api('payments.list', { ...query, page: 1, pageSize: 100000 });
     await exportCsv(
       t('Payments {from} to {to}', { from, to }),
-      [t('Date'), t('In / out'), t('Type'), t('Description'), t('Contact'), t('Service'), t('Method'), t('Amount'), t('Category'), t('Note')],
+      [t('Date'), t('In / out'), t('Type'), t('Description'), t('Contact'), t('Company'), t('Service'), t('Method'), t('Amount'), t('Category'), t('Note')],
       all.rows.map((r) => [
         r.paymentDate,
         r.direction === 'in' ? t('In') : t('Out'),
         r.kind === 'sale' ? t('Sale') : r.kind === 'purchase' ? t('Material order') : t('Other'),
         r.description,
         r.contactName,
+        r.contactCompany,
         r.serviceName,
         t(paymentMethodLabel(r.method)),
         centsToNumber(r.direction === 'in' ? r.amount : -r.amount),
@@ -336,7 +359,7 @@ function BillsTable({ bills, inbound }: { bills: OpenBill[]; inbound: boolean })
             <th>{inbound ? t('Buyer') : t('Seller')}</th>
             <th>{t('Pay by')}</th>
             <th className="text-right">{t('Still owed')}</th>
-            <th className="w-32" />
+            <th className="col-actions w-32" />
           </tr>
         </thead>
         <tbody>
@@ -352,8 +375,7 @@ function BillsTable({ bills, inbound }: { bills: OpenBill[]; inbound: boolean })
                 <div className="text-xs text-slate-500">{t('{paid} of {total} paid', { paid: money(b.paid), total: money(b.total) })}</div>
               </td>
               <td className="max-w-[12rem]">
-                <div className="truncate">{b.contactName ?? '—'}</div>
-                {b.contactPhone && <div className="truncate text-xs text-slate-500">{b.contactPhone}</div>}
+                <ContactCell name={b.contactName} company={b.contactCompany} phone={b.contactPhone} />
               </td>
               <td className="whitespace-nowrap">
                 {b.overdue ? (
@@ -367,7 +389,7 @@ function BillsTable({ bills, inbound }: { bills: OpenBill[]; inbound: boolean })
                 )}
               </td>
               <td className="num font-semibold text-slate-900">{money(b.balance)}</td>
-              <td onClick={(e) => e.stopPropagation()} className="text-right">
+              <td onClick={(e) => e.stopPropagation()} className="col-actions text-right">
                 <Button size="sm" variant="success" icon={HandCoins} onClick={() => actions.addPayment(b.kind === 'sale' ? { saleId: b.id } : { purchaseId: b.id })}>
                   {inbound ? t('Receive') : t('Pay')}
                 </Button>
@@ -388,7 +410,8 @@ function UnpaidBills() {
   if (!data) return <LoadingBlock />;
   const sum = (list: OpenBill[]) => list.reduce((s, b) => s + b.balance, 0);
   return (
-    <div className="grid grid-cols-1 gap-5 2xl:grid-cols-2">
+    // One table under the other at every width: side by side, the amounts and the Pay/Receive buttons did not fit.
+    <div className="grid grid-cols-1 gap-5">
       <Card
         title={t('Customers owe you')}
         subtitle={t('Unpaid sales: {count} · {amount}', { count: data.receivables.length, amount: money(sum(data.receivables)) })}

@@ -30,7 +30,7 @@ import { currentLocale } from '../translate';
 
 export const PURCHASE_SELECT = `
 SELECT p.id, p.material_id AS materialId, m.name AS materialName, m.unit AS unit,
-  p.supplier_id AS supplierId, c.name AS supplierName, c.phone AS supplierPhone,
+  p.supplier_id AS supplierId, c.name AS supplierName, c.company AS supplierCompany, c.phone AS supplierPhone,
   p.service_id AS serviceId, sv.name AS serviceName, sv.type AS serviceType,
   p.order_date AS orderDate, p.quantity, p.unit_cost AS unitCost, p.total, p.paid,
   p.payment_method AS paymentMethod, p.due_date AS dueDate, p.reference, p.notes, p.created_at AS createdAt
@@ -62,7 +62,7 @@ export function listPurchases(db: AppDatabase, q: PurchaseQuery = {}): PurchaseL
   if (q.supplierId) where.add('p.supplier_id = ?', q.supplierId);
   if (q.serviceId) where.add('p.service_id = ?', q.serviceId);
   where.add(statusCondition('p', q.status));
-  where.search(['m.name', 'm.category', 'c.name', 'sv.name', 'p.reference', 'p.notes'], q.search);
+  where.search(['m.name', 'm.category', 'c.name', 'c.company', 'c.phone', 'sv.name', 'p.reference', 'p.notes'], q.search);
 
   const from = `FROM purchases_v p JOIN materials m ON m.id = p.material_id
     LEFT JOIN contacts c ON c.id = p.supplier_id LEFT JOIN services sv ON sv.id = p.service_id`;

@@ -100,7 +100,7 @@ const SCRIPT = String.raw`
       expect((await call('services.list', {})).length === 1, 'duplicate was saved');
     });
 
-    await step('register a material with its first order; seller required for pay later; add seller on the spot', async () => {
+    await step('register a material with its first order; seller required for pay later; add seller with company on the spot', async () => {
       await go('#/materials?new=1');
       const d = await dialogWith('Register a material');
       setValue(field(d, 'Material name'), 'Car shampoo');
@@ -114,19 +114,27 @@ const SCRIPT = String.raw`
       await waitFor(() => d.textContent.includes('Choose the seller'), 'seller required message');
       const seller = field(d, 'Usual seller');
       seller.focus();
-      setValue(seller, 'Clean Supply Co');
+      setValue(seller, 'Ben Clark');
       await tap(await option('as a new seller'));
       const cd = await dialogWith('New contact');
-      expect(field(cd, 'Name').value === 'Clean Supply Co', 'name not prefilled');
+      expect(field(cd, 'Name').value === 'Ben Clark', 'name not prefilled');
+      expect(!Array.from(cd.querySelectorAll('label')).some((l) => /mail/i.test(l.textContent)), 'the contact form must not ask for an email');
+      setValue(field(cd, 'Company'), 'Clean Supply Co');
       setValue(field(cd, 'Phone'), '555-0777');
       await tap(button(cd, 'Add contact'));
       await waitFor(() => topDialog() === d, 'back to material form');
-      await waitFor(() => (field(d, 'Usual seller').value || '').includes('Clean Supply'), 'seller selected');
+      await waitFor(() => (field(d, 'Usual seller').value || '').includes('Ben Clark'), 'seller selected');
       await tap(button(d, 'Register and save order'));
       await waitFor(() => !topDialog(), 'dialog closed');
       const m = (await call('materials.list', {}))[0];
-      expect(m && m.name === 'Car shampoo' && m.purchasesTotal === 3500 && m.unpaidTotal === 3500 && m.supplierName === 'Clean Supply Co' && m.currentPrice === 350,
+      expect(m && m.name === 'Car shampoo' && m.purchasesTotal === 3500 && m.unpaidTotal === 3500 && m.supplierName === 'Ben Clark' && m.supplierCompany === 'Clean Supply Co' && m.currentPrice === 350,
         'material/order not saved correctly: ' + JSON.stringify(m));
+      // The list of orders shows the seller with the company and the phone number.
+      await go('#/materials?tab=orders');
+      await waitFor(() => {
+        const row = Array.from(document.querySelectorAll('tbody tr')).find((r) => r.textContent.includes('Car shampoo'));
+        return row && row.textContent.includes('Ben Clark') && row.textContent.includes('Clean Supply Co') && row.textContent.includes('555-0777');
+      }, 'seller name, company and phone in the orders list');
     });
 
     await step('duplicate material name is refused', async () => {
@@ -245,6 +253,29 @@ const SCRIPT = String.raw`
       expect(a.totals.otherExpenses === 3000 && a.totals.netProfit === 16550 - 175 - 3000, 'net profit ' + a.totals.netProfit);
       await go('#/analysis?tab=services');
       await waitFor(() => document.body.textContent.includes('Profit by service'), 'analysis screen');
+    });
+
+    await step('other expenses: open the list from Analysis, then delete the expense', async () => {
+      await go('#/analysis');
+      const link = await waitFor(
+        () => Array.from(document.querySelectorAll('button')).find((b) => b.textContent.trim() === 'Other expenses'),
+        'clickable "Other expenses" in the profit and loss',
+      );
+      await tap(link);
+      await waitFor(() => window.location.hash.startsWith('#/transactions'), 'transactions page');
+      const row = await waitFor(
+        () => Array.from(document.querySelectorAll('tbody tr.row-link')).find((r) => r.textContent.includes('Electricity, water & gas')),
+        'expense in the filtered list',
+      );
+      const values = Array.from(document.querySelectorAll('select')).map((s) => s.value);
+      expect(values.includes('other') && values.includes('out'), 'list not filtered to other expenses: ' + values.join(','));
+      await tap(row);
+      const d = await dialogWith('Edit income / expense');
+      await tap(button(d, 'Delete'));
+      const c = await dialogWith('Delete this payment?');
+      await tap(button(c, 'Delete payment'));
+      await waitFor(() => !topDialog(), 'dialogs closed');
+      expect((await call('payments.list', { kind: 'other' })).total === 0, 'expense not deleted');
     });
 
     await step('back up, erase everything, then restore the backup', async () => {

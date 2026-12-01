@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { AppDatabase, loadSqlJs, openDatabaseFile } from '../electron/db/database';
 import { SCHEMA_VERSION, currentVersion, migrate } from '../electron/db/migrations';
 import { analysisOverview, restaurantAnalysis, restaurantCost } from '../electron/services/analysis';
-import { createContact, deleteContact, getContact, listContacts } from '../electron/services/contacts';
+import { contactOptions, createContact, deleteContact, getContact, listContacts, updateContact } from '../electron/services/contacts';
 import { dashboardSummary } from '../electron/services/dashboard';
 import { isDatabaseEmpty, seedDemoData } from '../electron/services/demo';
 import {
@@ -383,7 +383,6 @@ describe('contacts', () => {
     expectAppError(() => createContact(db, { name: 'anna smith', role: 'buyer', phone: '(555) 2000' }), 'DUPLICATE');
     expectAppError(() => createContact(db, { name: 'Anna Smith', role: 'buyer', phone: '555-9999' }), 'POSSIBLE_DUPLICATE');
     createContact(db, { name: 'Anna Smith', role: 'buyer', phone: '555-9999', force: true });
-    expectAppError(() => createContact(db, { name: 'Bad email', role: 'buyer', email: 'nope' }), 'VALIDATION');
 
     createSale(db, { serviceId: catering.id, saleDate: '2026-01-06', buyerId: buyer.id, quantity: 1, unitPrice: cents(300), paymentMethod: 'cash', amountPaid: cents(100) });
     createPurchase(db, { materialId: chicken.id, supplierId: supplier.id, orderDate: '2026-01-02', quantity: 10, unitCost: cents(5), paymentMethod: 'bill', amountPaid: cents(20) });
@@ -396,6 +395,22 @@ describe('contacts', () => {
     expect(metro.payments).toHaveLength(2);
     expect(listContacts(db, { role: 'seller' }).map((c) => c.name)).toEqual(['Metro Wholesale']);
     expectAppError(() => deleteContact(db, buyer.id), 'CONFLICT');
+  });
+
+  it('keeps the company of a seller and shows it with the name and the phone', () => {
+    const { chicken } = setupBasics();
+    const david = createContact(db, { name: 'David Brown', role: 'seller', company: 'Fresh Farm Co.', job: 'Sales representative', phone: '555-3000' });
+    expect(david).toMatchObject({ company: 'Fresh Farm Co.', job: 'Sales representative', phone: '555-3000' });
+    expect(david).not.toHaveProperty('email');
+    expect(listContacts(db, { search: 'fresh farm' }).map((c) => c.name)).toEqual(['David Brown']);
+    expect(contactOptions(db).find((c) => c.id === david.id)).toMatchObject({ company: 'Fresh Farm Co.', phone: '555-3000' });
+
+    const order = createPurchase(db, { materialId: chicken.id, supplierId: david.id, orderDate: '2026-01-03', quantity: 2, unitCost: cents(5), paymentMethod: 'bill', amountPaid: 0 });
+    const row = listPurchases(db, { search: 'fresh farm' }).rows.find((r) => r.id === order.id);
+    expect(row).toMatchObject({ supplierName: 'David Brown', supplierCompany: 'Fresh Farm Co.', supplierPhone: '555-3000' });
+    expect(openBills(db).payables.find((b) => b.id === order.id)).toMatchObject({ contactName: 'David Brown', contactCompany: 'Fresh Farm Co.', contactPhone: '555-3000' });
+
+    expect(updateContact(db, david.id, { name: 'David Brown', role: 'seller', company: '  ' }).company).toBeNull();
   });
 });
 

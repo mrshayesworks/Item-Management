@@ -153,6 +153,7 @@ export function MaterialDetailPage() {
                 '—'
               ),
             },
+            { label: t('Company'), value: m.supplierCompany ?? '—' },
             { label: t('Seller phone'), value: m.supplierPhone ?? '—' },
             {
               label: t('Used for'),
@@ -234,7 +235,7 @@ export function MaterialDetailPage() {
                     <th className="text-right">{t('Change')}</th>
                     <th>{t('Source')}</th>
                     <th>{t('Note')}</th>
-                    <th className="w-12" />
+                    <th className="col-actions w-12" />
                   </tr>
                 </thead>
                 <tbody>
@@ -258,7 +259,7 @@ export function MaterialDetailPage() {
                           )}
                         </td>
                         <td className="max-w-[16rem] truncate text-slate-500">{p.note ?? ''}</td>
-                        <td>
+                        <td className="col-actions">
                           {p.source === 'manual' && <IconButton icon={Trash2} label={t('Delete this price')} tone="danger" onClick={() => void removePrice(p.id)} />}
                         </td>
                       </tr>
