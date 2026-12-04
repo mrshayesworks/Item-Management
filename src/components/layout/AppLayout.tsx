@@ -2,6 +2,7 @@ import {
   BarChart3,
   CircleHelp,
   LayoutDashboard,
+  LogOut,
   Package,
   PackagePlus,
   Plus,
@@ -15,6 +16,7 @@ import { useEffect, useRef, type ReactNode } from 'react';
 import { NavLink, useLocation } from 'react-router-dom';
 import { useActions } from '@/features/actions/ActionsProvider';
 import { msg } from '@shared/i18n';
+import { useAuth } from '@/lib/auth';
 import { cn } from '@/lib/cn';
 import { useT } from '@/lib/i18n';
 import { useSettings } from '@/lib/settings';
@@ -63,6 +65,7 @@ export function AppLayout({ children }: { children: ReactNode }) {
   const { settings } = useSettings();
   const t = useT();
   const actions = useActions();
+  const { logout } = useAuth();
   const location = useLocation();
   const mainRef = useRef<HTMLElement>(null);
 
@@ -110,6 +113,16 @@ export function AppLayout({ children }: { children: ReactNode }) {
         <div className="flex flex-col gap-1 border-t border-white/10 pt-3">
           <NavItem to="/help" label={msg('Help & guide')} icon={CircleHelp} />
           <NavItem to="/settings" label={msg('Settings & backup')} icon={SettingsIcon} />
+          <button
+            type="button"
+            onClick={() => void logout()}
+            className="group flex min-h-[2.75rem] items-center gap-3 rounded-xl px-3 py-1 text-left text-[0.95rem] font-medium leading-tight text-slate-300 transition-colors hover:bg-white/[0.06] hover:text-white"
+          >
+            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-slate-400 group-hover:text-slate-200">
+              <LogOut size={18} />
+            </span>
+            <span className="min-w-0">{t('Log out')}</span>
+          </button>
         </div>
       </aside>
 

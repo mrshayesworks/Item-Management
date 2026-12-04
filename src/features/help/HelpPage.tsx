@@ -2,9 +2,11 @@ import {
   BarChart3,
   CircleHelp,
   ClipboardList,
+  Coins,
   Download,
   FileDown,
   HandCoins,
+  KeyRound,
   Languages,
   Lightbulb,
   Package,
@@ -56,11 +58,25 @@ function useTopics(): Topic[] {
       steps: [
         t('Click “New sale” and choose the service.'),
         t('The usual price and materials are filled in. Change the quantity, price or materials if needed.'),
+        t('Under each material you see how much is in stock. If the sale needs more, the program asks when you save: add what is missing to the last order, or record a new order.'),
+        t('The sale is in the currency of its service. To sell in another currency, choose it next to the price.'),
         t('Choose the buyer. Type a new name to add a new customer.'),
         t('Choose how the customer paid: in full, a part, or later. For “later”, the pay-by date is remembered.'),
         t('Click “Save sale”. The profit is calculated with the price of each material on the sale date.'),
       ],
       tip: t('If you enter the same sale twice by mistake, the program asks if it is a double entry.'),
+    },
+    {
+      id: 'receipt',
+      icon: Printer,
+      title: t('Receipts: print or save as PDF'),
+      intro: t('Every sale has a receipt for the customer: what was sold, the total, what was paid and what is still owed.'),
+      steps: [
+        t('Click a sale in the list, then click “Receipt (print or PDF)”. You can also click the printer button at the end of the line.'),
+        t('Click “Save as PDF” to keep the receipt as a file or send it to the customer, or “Print” to print it on paper.'),
+        t('Your business name, phone and address are printed at the top. Fill them in Settings & backup → Business.'),
+      ],
+      tip: t('The notes of a sale are printed only if you turn on “Show the notes on the receipt”. Costs and profit are never printed.'),
     },
     {
       id: 'restaurant',
@@ -103,6 +119,20 @@ function useTopics(): Topic[] {
       tip: t('Rent, salaries and other costs are recorded with “Other income / expense” in Transactions.'),
     },
     {
+      id: 'currencies',
+      icon: Coins,
+      title: t('Several currencies'),
+      intro: t('Each material order, service, sale and payment keeps its own currency. There are no exchange rates: amounts in different currencies are never added together.'),
+      steps: [
+        t('Add the currencies you use in Settings & backup → Currencies. The default currency is chosen first in new records.'),
+        t('A material order is in the currency you bought it in. The next order of the same material starts in the same currency.'),
+        t('A service has its price in one currency. A new sale takes the currency of its service; you can choose another one next to the price.'),
+        t('The cost of a material stays in the currency it was bought in. When it is not the currency of the sale, it is shown apart and not taken from that sale’s profit.'),
+        t('Totals, the Home screen, Transactions and Analysis show each currency separately. Use the currency buttons at the top of a report to switch.'),
+      ],
+      tip: t('A payment is always in the currency of its sale or order.'),
+    },
+    {
       id: 'stock',
       icon: ClipboardList,
       title: t('Count your stock (restaurants)'),
@@ -138,6 +168,18 @@ function useTopics(): Topic[] {
       ],
     },
     {
+      id: 'login',
+      icon: KeyRound,
+      title: t('Log in and password'),
+      intro: t('The program asks for a user name and a password when it starts, so other people cannot open your data.'),
+      steps: [
+        t('The first time, log in with the user name admin and the password admin123.'),
+        t('Then choose your own password, or keep admin123. You can change it any time in Settings & backup → Login.'),
+        t('Click “Log out” at the bottom left when you leave the computer.'),
+        t('Forgot the password? Click “Forgot the password?” on the login screen and follow the steps.'),
+      ],
+    },
+    {
       id: 'backup',
       icon: ShieldCheck,
       title: t('Backups and moving to another computer'),
@@ -170,7 +212,9 @@ function useTopics(): Topic[] {
       intro: t('Most lists can be saved as a file that opens in Excel.'),
       steps: [
         t('Click “Export to Excel” above a list. Choose where to save the file.'),
+        t('Each line of an export keeps its currency in the “Currency” column.'),
         t('This guide can be saved as a PDF file with the button at the top of this page, then printed.'),
+        t('Receipts of sales are printed or saved as PDF from the sale (see “Receipts: print or save as PDF”).'),
       ],
     },
   ];

@@ -1,4 +1,5 @@
-import type { ContactListItem, ContactRole } from '@shared/types';
+import { sumByCurrency } from '@shared/money';
+import type { ContactBalance, ContactListItem, ContactRole, CurrencyAmount } from '@shared/types';
 import { Building2, Download, HandCoins, Pencil, Plus, Trash2, UserPlus, Users, Wallet } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
@@ -9,9 +10,10 @@ import { EmptyState, ErrorState, LoadingBlock, useConfirm, useToast } from '@/co
 import { SegmentedControl } from '@/components/ui/Form';
 import { api, errorMessage } from '@/lib/api';
 import { cn } from '@/lib/cn';
+import { useCurrencies } from '@/lib/currencies';
 import { useDebounced, useNewParam, useQuery, useSessionState } from '@/lib/hooks';
 import { useFormat, useT } from '@/lib/i18n';
-import { useMoney } from '@/lib/settings';
+import { Amounts } from '../shared/currency';
 import { centsToNumber, useCsvExport } from '../shared/tables';
 import { ContactForm } from './ContactForm';
 
@@ -22,8 +24,24 @@ export function RoleBadge({ role }: { role: ContactRole }) {
   return <Badge tone="gray">{t('Buyer & seller')}</Badge>;
 }
 
+/** One figure of a contact's balances, by currency, without the zeros (amounts in different currencies are never added). */
+export function balanceAmounts(balances: ContactBalance[], pick: (b: ContactBalance) => number): CurrencyAmount[] {
+  return balances.map((b) => ({ currencyId: b.currencyId, amount: pick(b) })).filter((a) => a.amount !== 0);
+}
+
+const NO_MONEY: Omit<ContactBalance, 'currencyId'> = {
+  salesTotal: 0,
+  received: 0,
+  receivable: 0,
+  purchasesTotal: 0,
+  paid: 0,
+  payable: 0,
+  otherIn: 0,
+  otherOut: 0,
+};
+
 export function ContactsPage() {
-  const money = useMoney();
+  const { list, get, defaultId } = useCurrencies();
   const t = useT();
   const f = useFormat();
   const navigate = useNavigate();
@@ -44,13 +62,35 @@ export function ContactsPage() {
     }
   }, [isNew, clearNew]);
 
-  const totals = useMemo(
-    () => ({
-      receivable: (data ?? []).reduce((s, c) => s + c.receivable, 0),
-      payable: (data ?? []).reduce((s, c) => s + c.payable, 0),
-    }),
-    [data],
-  );
+  // Totals of all contacts, by currency (the default currency first).
+  const totals = useMemo(() => {
+    const sum = (pick: (b: ContactBalance) => number) => {
+      const sums = sumByCurrency((data ?? []).flatMap((c) => balanceAmounts(c.balances, pick)));
+      return list.flatMap((cur) => sums.filter((s) => s.currencyId === cur.id));
+    };
+    return { receivable: sum((b) => b.receivable), payable: sum((b) => b.payable) };
+  }, [data, list]);
+
+  // One row per contact and currency used with them; a contact without money records gets one row in the default currency.
+  const exportRows = () =>
+    (data ?? []).flatMap((c) =>
+      (c.balances.length ? c.balances : [{ ...NO_MONEY, currencyId: defaultId }]).map((b) => [
+        c.name,
+        c.role,
+        c.company,
+        c.job,
+        c.phone,
+        c.address,
+        get(b.currencyId)?.code ?? '',
+        centsToNumber(b.salesTotal),
+        centsToNumber(b.received + b.otherIn),
+        centsToNumber(b.receivable),
+        centsToNumber(b.purchasesTotal),
+        centsToNumber(b.paid + b.otherOut),
+        centsToNumber(b.payable),
+        c.lastActivity,
+      ]),
+    );
 
   const remove = async (c: ContactListItem) => {
     const ok = await confirm({ title: t('Delete "{name}"?', { name: c.name }), message: t('This contact will be removed.'), confirmText: t('Delete contact') });
@@ -101,6 +141,7 @@ export function ContactsPage() {
                   t('Job'),
                   t('Phone'),
                   t('Address'),
+                  t('Currency'),
                   t('Sales to them'),
                   t('Received from them'),
                   t('They owe you'),
@@ -109,21 +150,7 @@ export function ContactsPage() {
                   t('You owe them'),
                   t('Last activity'),
                 ],
-                (data ?? []).map((c) => [
-                  c.name,
-                  c.role,
-                  c.company,
-                  c.job,
-                  c.phone,
-                  c.address,
-                  centsToNumber(c.salesTotal),
-                  centsToNumber(c.received + c.otherIn),
-                  centsToNumber(c.receivable),
-                  centsToNumber(c.purchasesTotal),
-                  centsToNumber(c.paid + c.otherOut),
-                  centsToNumber(c.payable),
-                  c.lastActivity,
-                ]),
+                exportRows(),
               )
             }
           >
@@ -132,8 +159,13 @@ export function ContactsPage() {
         </div>
         <div className="grid grid-cols-3 gap-3">
           <StatCard label={t('Contacts')} value={data?.length ?? '—'} icon={Users} />
-          <StatCard label={t('Customers owe you')} value={money(totals.receivable)} icon={HandCoins} tone={totals.receivable ? 'amber' : 'slate'} />
-          <StatCard label={t('You owe sellers')} value={money(totals.payable)} icon={Wallet} tone={totals.payable ? 'red' : 'slate'} />
+          <StatCard
+            label={t('Customers owe you')}
+            value={<Amounts amounts={totals.receivable} />}
+            icon={HandCoins}
+            tone={totals.receivable.length ? 'amber' : 'slate'}
+          />
+          <StatCard label={t('You owe sellers')} value={<Amounts amounts={totals.payable} />} icon={Wallet} tone={totals.payable.length ? 'red' : 'slate'} />
         </div>
         <div className={cn('card overflow-hidden transition-opacity', loading && data && 'opacity-60')}>
           {error && !data ? (
@@ -167,41 +199,56 @@ export function ContactsPage() {
                   </tr>
                 </thead>
                 <tbody>
-                  {data.map((c) => (
-                    <tr key={c.id} className="row-link" onClick={() => navigate(`/contacts/${c.id}`)}>
-                      <td className="max-w-[16rem]">
-                        <div className="flex items-center gap-2">
-                          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-slate-100 text-sm font-semibold text-slate-600">
-                            {c.name.trim().charAt(0).toUpperCase()}
-                          </span>
-                          <div className="min-w-0">
-                            <div className="flex items-center gap-2">
-                              <span className="truncate font-medium text-slate-900">{c.name}</span>
-                              <RoleBadge role={c.role} />
-                            </div>
-                            {(c.company || c.job) && (
-                              <div className="flex min-w-0 items-center gap-1 text-xs text-slate-500">
-                                {c.company && <Building2 size={12} className="shrink-0 text-slate-400" aria-hidden />}
-                                <span className="truncate">{[c.company, c.job].filter(Boolean).join(' · ')}</span>
+                  {data.map((c) => {
+                    const received = balanceAmounts(c.balances, (b) => b.received + b.otherIn);
+                    const paid = balanceAmounts(c.balances, (b) => b.paid + b.otherOut);
+                    const owesYou = balanceAmounts(c.balances, (b) => b.receivable);
+                    const youOwe = balanceAmounts(c.balances, (b) => b.payable);
+                    return (
+                      <tr key={c.id} className="row-link" onClick={() => navigate(`/contacts/${c.id}`)}>
+                        <td className="max-w-[16rem]">
+                          <div className="flex items-center gap-2">
+                            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-slate-100 text-sm font-semibold text-slate-600">
+                              {c.name.trim().charAt(0).toUpperCase()}
+                            </span>
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-2">
+                                <span className="truncate font-medium text-slate-900">{c.name}</span>
+                                <RoleBadge role={c.role} />
                               </div>
-                            )}
+                              {(c.company || c.job) && (
+                                <div className="flex min-w-0 items-center gap-1 text-xs text-slate-500">
+                                  {c.company && <Building2 size={12} className="shrink-0 text-slate-400" aria-hidden />}
+                                  <span className="truncate">{[c.company, c.job].filter(Boolean).join(' · ')}</span>
+                                </div>
+                              )}
+                            </div>
                           </div>
-                        </div>
-                      </td>
-                      <td className="whitespace-nowrap">{c.phone ?? <span className="text-slate-400">—</span>}</td>
-                      <td className="num">{c.received + c.otherIn ? money(c.received + c.otherIn) : <span className="text-slate-300">—</span>}</td>
-                      <td className="num">{c.paid + c.otherOut ? money(c.paid + c.otherOut) : <span className="text-slate-300">—</span>}</td>
-                      <td className={cn('num', c.receivable ? 'font-semibold text-amber-700' : 'text-slate-300')}>{c.receivable ? money(c.receivable) : '—'}</td>
-                      <td className={cn('num', c.payable ? 'font-semibold text-rose-700' : 'text-slate-300')}>{c.payable ? money(c.payable) : '—'}</td>
-                      <td className="whitespace-nowrap text-slate-600">{c.lastActivity ? f.date(c.lastActivity) : '—'}</td>
-                      <td className="col-actions" onClick={(e) => e.stopPropagation()}>
-                        <div className="flex justify-end gap-0.5">
-                          <IconButton icon={Pencil} label={t('Edit contact')} onClick={() => setForm({ open: true, contact: c })} />
-                          <IconButton icon={Trash2} label={t('Delete contact')} tone="danger" onClick={() => void remove(c)} />
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
+                        </td>
+                        <td className="whitespace-nowrap">{c.phone ?? <span className="text-slate-400">—</span>}</td>
+                        {/* One line per currency: amounts in different currencies are never added together. */}
+                        <td className="num">
+                          <Amounts amounts={received} empty={<span className="text-slate-300">—</span>} />
+                        </td>
+                        <td className="num">
+                          <Amounts amounts={paid} empty={<span className="text-slate-300">—</span>} />
+                        </td>
+                        <td className={cn('num', owesYou.length ? 'font-semibold text-amber-700' : 'text-slate-300')}>
+                          <Amounts amounts={owesYou} empty="—" />
+                        </td>
+                        <td className={cn('num', youOwe.length ? 'font-semibold text-rose-700' : 'text-slate-300')}>
+                          <Amounts amounts={youOwe} empty="—" />
+                        </td>
+                        <td className="whitespace-nowrap text-slate-600">{c.lastActivity ? f.date(c.lastActivity) : '—'}</td>
+                        <td className="col-actions" onClick={(e) => e.stopPropagation()}>
+                          <div className="flex justify-end gap-0.5">
+                            <IconButton icon={Pencil} label={t('Edit contact')} onClick={() => setForm({ open: true, contact: c })} />
+                            <IconButton icon={Trash2} label={t('Delete contact')} tone="danger" onClick={() => void remove(c)} />
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>

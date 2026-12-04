@@ -1,3 +1,6 @@
+import { currencyCodeFor } from '../../shared/constants';
+import { normalizeKey } from '../services/common';
+import { DEFAULT_PASSWORD, DEFAULT_USERNAME, hashPassword } from '../services/passwords';
 import { tr } from '../translate';
 import type { AppDatabase } from './database';
 
@@ -200,6 +203,118 @@ const MIGRATIONS: ((db: AppDatabase) => void)[] = [
   (db) => {
     db.exec('ALTER TABLE contacts ADD COLUMN company TEXT');
   },
+
+  // v3 — login (user "admin", password "admin123" until it is changed) and sales in other currencies.
+  (db) => {
+    db.exec(`
+      CREATE TABLE users (
+        id               INTEGER PRIMARY KEY AUTOINCREMENT,
+        username         TEXT NOT NULL,
+        username_key     TEXT NOT NULL UNIQUE,
+        password_hash    TEXT NOT NULL,
+        default_password INTEGER NOT NULL DEFAULT 1,
+        keep_default     INTEGER NOT NULL DEFAULT 0,
+        last_login_at    TEXT,
+        created_at       TEXT NOT NULL,
+        updated_at       TEXT NOT NULL
+      );
+
+      -- Other currencies a sale can be made in. rate = value of 1 unit in the main currency (settings).
+      CREATE TABLE currencies (
+        id         INTEGER PRIMARY KEY AUTOINCREMENT,
+        code       TEXT NOT NULL,
+        code_key   TEXT NOT NULL UNIQUE,
+        symbol     TEXT NOT NULL,
+        position   TEXT NOT NULL DEFAULT 'before' CHECK (position IN ('before','after')),
+        decimals   INTEGER NOT NULL DEFAULT 2 CHECK (decimals IN (0, 2)),
+        rate       REAL NOT NULL CHECK (rate > 0),
+        is_active  INTEGER NOT NULL DEFAULT 1,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+
+      -- A sale in another currency keeps its amounts in that currency (fx_*) and the rate of the sale;
+      -- unit_price, discount, total and the payments stay in the main currency, so every total adds up.
+      ALTER TABLE sales ADD COLUMN currency_id INTEGER REFERENCES currencies(id) ON DELETE RESTRICT;
+      ALTER TABLE sales ADD COLUMN fx_rate REAL;
+      ALTER TABLE sales ADD COLUMN fx_unit_price INTEGER;
+      ALTER TABLE sales ADD COLUMN fx_discount INTEGER;
+      ALTER TABLE sales ADD COLUMN fx_total INTEGER;
+      -- A payment of such a sale, in the currency of the sale.
+      ALTER TABLE payments ADD COLUMN fx_amount INTEGER;
+    `);
+    const now = new Date().toISOString();
+    db.run(
+      `INSERT INTO users (username, username_key, password_hash, default_password, keep_default, created_at, updated_at)
+       VALUES (?, ?, ?, 1, 0, ?, ?)`,
+      [DEFAULT_USERNAME, DEFAULT_USERNAME, hashPassword(DEFAULT_PASSWORD), now, now],
+    );
+  },
+
+  // v4 — currencies without exchange rates. Every order, price, service, sale, payment and stock count keeps the
+  // currency it was made in, and totals are shown currency by currency. The main currency of the settings becomes
+  // the default currency of the list; sales made in another currency at a rate (v3) keep the amounts typed in it.
+  (db) => {
+    const setting = (key: string): unknown => {
+      try {
+        return JSON.parse(db.value<string>('SELECT value FROM settings WHERE key = ?', [key]) ?? 'null');
+      } catch {
+        return null;
+      }
+    };
+    const symbolSetting = setting('currencySymbol');
+    const symbol = typeof symbolSetting === 'string' && symbolSetting.trim() ? symbolSetting.trim().slice(0, 8) : '$';
+    const position = setting('currencyPosition') === 'after' ? 'after' : 'before';
+    const decimals = setting('currencyDecimals') === 0 ? 0 : 2;
+    const guess = currencyCodeFor(symbol) ?? symbol.toUpperCase().slice(0, 10);
+    let code = guess;
+    for (let i = 2; db.value('SELECT 1 FROM currencies WHERE code_key = ?', [normalizeKey(code)]); i++) code = `${guess.slice(0, 7)} ${i}`;
+    const now = new Date().toISOString();
+    const main = db.run(
+      `INSERT INTO currencies (code, code_key, symbol, position, decimals, rate, is_active, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, 1, 1, ?, ?)`,
+      [code, normalizeKey(code), symbol, position, decimals, now, now],
+    ).lastInsertId;
+    db.run("INSERT INTO settings (key, value) VALUES ('defaultCurrencyId', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", [
+      JSON.stringify(main),
+    ]);
+    db.run("DELETE FROM settings WHERE key IN ('currencySymbol', 'currencyPosition', 'currencyDecimals')");
+
+    db.exec(`
+      UPDATE sales SET unit_price = fx_unit_price, discount = COALESCE(fx_discount, 0), total = fx_total
+        WHERE currency_id IS NOT NULL AND fx_total IS NOT NULL AND fx_unit_price IS NOT NULL;
+      UPDATE payments SET amount = fx_amount WHERE sale_id IS NOT NULL AND fx_amount IS NOT NULL AND fx_amount > 0;
+
+      ALTER TABLE purchases ADD COLUMN currency_id INTEGER REFERENCES currencies(id) ON DELETE RESTRICT;
+      ALTER TABLE material_prices ADD COLUMN currency_id INTEGER REFERENCES currencies(id) ON DELETE RESTRICT;
+      ALTER TABLE services ADD COLUMN currency_id INTEGER REFERENCES currencies(id) ON DELETE RESTRICT;
+      ALTER TABLE sale_materials ADD COLUMN currency_id INTEGER REFERENCES currencies(id) ON DELETE RESTRICT;
+      ALTER TABLE payments ADD COLUMN currency_id INTEGER REFERENCES currencies(id) ON DELETE RESTRICT;
+      ALTER TABLE stock_count_lines ADD COLUMN currency_id INTEGER REFERENCES currencies(id) ON DELETE RESTRICT;
+    `);
+    for (const table of ['sales', 'purchases', 'material_prices', 'services', 'sale_materials', 'stock_count_lines']) {
+      db.run(`UPDATE ${table} SET currency_id = ? WHERE currency_id IS NULL`, [main]);
+    }
+    // A payment is in the currency of the sale or order it pays.
+    db.run('UPDATE payments SET currency_id = COALESCE((SELECT s.currency_id FROM sales s WHERE s.id = payments.sale_id), ?)', [main]);
+    db.exec(`
+      -- The material cost of a sale: what was bought in the currency of the sale.
+      UPDATE sales SET material_cost = COALESCE(
+        (SELECT SUM(sm.total_cost) FROM sale_materials sm WHERE sm.sale_id = sales.id AND sm.currency_id = sales.currency_id), 0);
+
+      ALTER TABLE sales DROP COLUMN fx_rate;
+      ALTER TABLE sales DROP COLUMN fx_unit_price;
+      ALTER TABLE sales DROP COLUMN fx_discount;
+      ALTER TABLE sales DROP COLUMN fx_total;
+      ALTER TABLE payments DROP COLUMN fx_amount;
+      ALTER TABLE currencies DROP COLUMN rate;
+
+      CREATE INDEX idx_sales_currency ON sales(currency_id);
+      CREATE INDEX idx_purchases_currency ON purchases(currency_id);
+      CREATE INDEX idx_payments_currency ON payments(currency_id);
+      CREATE INDEX idx_sale_materials_currency ON sale_materials(currency_id);
+    `);
+  },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;
@@ -208,12 +323,13 @@ export function currentVersion(db: AppDatabase): number {
   return Number(db.value('PRAGMA user_version') ?? 0);
 }
 
-export function migrate(db: AppDatabase): void {
+/** Upgrades the database to the latest version (`target`: a given version, for tests of the upgrades). */
+export function migrate(db: AppDatabase, target = MIGRATIONS.length): void {
   const version = currentVersion(db);
   if (version > MIGRATIONS.length) {
     throw new Error(tr('This data file was created by a newer version of Item-Management. Please install the latest version.'));
   }
-  for (let v = version; v < MIGRATIONS.length; v++) {
+  for (let v = version; v < Math.min(target, MIGRATIONS.length); v++) {
     db.transaction(() => {
       MIGRATIONS[v](db);
       db.exec(`PRAGMA user_version = ${v + 1}`);

@@ -13,6 +13,7 @@ import { createHandlers, isDatabaseEmpty, type Handlers } from './handlers';
 import { LanguageManager } from './languages';
 import { initLogger, log } from './logger';
 import { AppError } from './services/common';
+import { ensureDefaultUser, exportUsers, importUsers, resetPassword } from './services/auth';
 import { seedDemoData } from './services/demo';
 import { runE2E } from './e2e';
 import { runSmokeTest } from './smoke';
@@ -77,6 +78,16 @@ function i18nPayload(): I18nPayload {
 
 function openAndMigrate(): AppDatabase {
   const opened = openDatabaseFile(SQL, dbPath);
+  // An upgrade changes the data for good: keep a copy of it as it was (listed with the other backups).
+  const version = currentVersion(opened);
+  if (version > 0 && version < SCHEMA_VERSION) {
+    try {
+      const copy = backups.create(opened, 'safety');
+      log.info(`Data upgrade from version ${version} to ${SCHEMA_VERSION}; the data before the upgrade is in ${copy.name}`);
+    } catch (err) {
+      log.warn('Could not keep a copy of the data before the upgrade', err);
+    }
+  }
   migrate(opened);
   return opened;
 }
@@ -120,9 +131,31 @@ function openDatabaseWithRecovery(): boolean {
   }
 }
 
+/**
+ * Forgotten password: "resetPassword = yes" in config.txt gives the user admin the password admin123 again.
+ * The line is written back as "no" (it is also added to an older config.txt, so it is easy to find).
+ */
+function applyPasswordReset(): void {
+  try {
+    ensureDefaultUser(db);
+    const config = languages.readConfig();
+    const asked = (config.resetPassword ?? '').trim().toLowerCase() === 'yes';
+    if (asked) {
+      resetPassword(db);
+      log.info('The password was reset to the default one (asked in config.txt)');
+    }
+    if (asked || config.resetPassword === undefined) languages.writeConfig({ ...config, resetPassword: 'no' });
+  } catch (err) {
+    log.error('The password could not be reset', err);
+  }
+}
+
 function replaceDatabase(bytes: Uint8Array | null): void {
+  // The login stays the one in use now: a backup or a new empty file has its own (older or default) password.
+  const users = exportUsers(db);
   const next = new AppDatabase(SQL, bytes, dbPath);
   migrate(next);
+  importUsers(next, users);
   next.persist();
   const old = db;
   db = next;
@@ -248,6 +281,44 @@ async function saveHelpPdf(): Promise<{ path: string } | null> {
   });
   fs.writeFileSync(result.filePath, pdf);
   return { path: result.filePath };
+}
+
+/** PDF files saved from the window in this session: only these can be opened from the screens. */
+const savedPdfs = new Set<string>();
+
+/**
+ * Saves what the window prints (for example a sale receipt: the screens show it for printing only) as a PDF
+ * file. The self-checks save it in their folder without asking.
+ */
+async function savePrintPdf(name: string): Promise<{ path: string } | null> {
+  if (!mainWindow) return null;
+  const safeName = name.replace(/[\\/:*?"<>|]+/g, '-').trim().slice(0, 100) || tr('Receipt');
+  let filePath: string;
+  if (smokeDir) {
+    filePath = path.join(smokeDir, `${safeName}.pdf`);
+  } else {
+    const result = await showSaveDialog({
+      title: tr('Save as PDF'),
+      defaultPath: path.join(app.getPath('documents'), `${safeName}.pdf`),
+      filters: [{ name: 'PDF', extensions: ['pdf'] }],
+    });
+    if (result.canceled || !result.filePath) return null;
+    filePath = result.filePath;
+  }
+  const pdf = await mainWindow.webContents.printToPDF({
+    printBackground: true,
+    pageSize: 'A4',
+    margins: { top: 0.5, bottom: 0.5, left: 0.5, right: 0.5 },
+  });
+  fs.writeFileSync(filePath, pdf);
+  savedPdfs.add(path.resolve(filePath));
+  return { path: filePath };
+}
+
+function openPrintedFile(filePath: string): void {
+  const target = path.resolve(filePath);
+  if (!savedPdfs.has(target)) throw new AppError('VALIDATION', tr('Invalid request.'));
+  void shell.openPath(target);
 }
 
 // ---------------------------------------------------------------- IPC
@@ -424,6 +495,7 @@ async function start(): Promise<void> {
   } catch (err) {
     log.warn('Automatic backup failed', err);
   }
+  applyPasswordReset();
   if (process.env.ITEM_MGMT_SEED === '1' && isDatabaseEmpty(db)) {
     seedDemoData(db);
     log.info('Sample data added');
@@ -476,6 +548,8 @@ async function start(): Promise<void> {
       openConfig: () => void shell.openPath(configPath),
       configDefaults: () => languages.defaults(),
       saveHelpPdf,
+      savePrintPdf,
+      openPrintedFile,
     }),
   );
 

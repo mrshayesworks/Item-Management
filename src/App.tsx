@@ -5,6 +5,8 @@ import { AppLayout } from '@/components/layout/AppLayout';
 import { Button } from '@/components/ui/Button';
 import { ConfirmProvider, LoadingBlock, ToastProvider } from '@/components/ui/Feedback';
 import { ActionsProvider } from '@/features/actions/ActionsProvider';
+import { LoginScreen } from '@/features/auth/LoginScreen';
+import { DefaultPasswordPrompt } from '@/features/auth/PasswordDialogs';
 import { AnalysisPage } from '@/features/analysis/AnalysisPage';
 import { ContactDetailPage } from '@/features/contacts/ContactDetailPage';
 import { ContactsPage } from '@/features/contacts/ContactsPage';
@@ -17,6 +19,8 @@ import { SalesPage } from '@/features/services/SalesPage';
 import { SettingsPage } from '@/features/settings/SettingsPage';
 import { WelcomeScreen } from '@/features/settings/WelcomeScreen';
 import { TransactionsPage } from '@/features/transactions/TransactionsPage';
+import { AuthProvider, useAuth } from '@/lib/auth';
+import { CurrenciesProvider } from '@/lib/currencies';
 import { I18nProvider, tGlobal, useT } from '@/lib/i18n';
 import { SettingsProvider, useSettings } from '@/lib/settings';
 
@@ -59,10 +63,23 @@ class ErrorBoundary extends Component<{ children: ReactNode }, { error: Error | 
   }
 }
 
-function Shell() {
-  const { settings, loaded } = useSettings();
+/** The login screen, then the program (with the question about the default password). */
+function Gate() {
+  const { status } = useAuth();
+  const { loaded } = useSettings();
   const t = useT();
-  if (!loaded) return <LoadingBlock className="h-screen" label={t('Opening Item Management…')} />;
+  if (!status || !loaded) return <LoadingBlock className="h-screen" label={t('Opening Item Management…')} />;
+  if (!status.loggedIn) return <LoginScreen />;
+  return (
+    <CurrenciesProvider>
+      <Shell />
+      <DefaultPasswordPrompt />
+    </CurrenciesProvider>
+  );
+}
+
+function Shell() {
+  const { settings } = useSettings();
   if (!settings.onboarded) return <WelcomeScreen />;
   return (
     <ActionsProvider>
@@ -93,9 +110,11 @@ export function App() {
         <SettingsProvider>
           <ConfirmProvider>
             <ToastProvider>
-              <HashRouter>
-                <Shell />
-              </HashRouter>
+              <AuthProvider>
+                <HashRouter>
+                  <Gate />
+                </HashRouter>
+              </AuthProvider>
             </ToastProvider>
           </ConfirmProvider>
         </SettingsProvider>

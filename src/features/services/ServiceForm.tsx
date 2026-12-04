@@ -1,17 +1,18 @@
 import { SERVICE_TYPES, type ServiceType } from '@shared/constants';
-import { centsToInput, lineTotal, parseMoney, parseQty } from '@shared/money';
+import { centsToInput, lineTotal, parseMoney, parseQty, sumByCurrency } from '@shared/money';
 import type { ServiceDetail } from '@shared/types';
 import { LayoutGrid, Plus, Trash2, UtensilsCrossed, Wrench } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Button, IconButton } from '@/components/ui/Button';
 import { Hint } from '@/components/ui/Display';
 import { LoadingBlock } from '@/components/ui/Feedback';
-import { ChoiceCards, Field, Input, MoneyInput, QtyInput, Switch, Textarea } from '@/components/ui/Form';
+import { ChoiceCards, Field, Input, QtyInput, Switch, Textarea } from '@/components/ui/Form';
 import { CancelButton, Modal } from '@/components/ui/Overlay';
 import { api } from '@/lib/api';
+import { useCurrencies, useMoney } from '@/lib/currencies';
 import { useFormat, useT } from '@/lib/i18n';
-import { useMoney, useSettings } from '@/lib/settings';
 import { MaterialPicker } from '../materials/MaterialPicker';
+import { Amounts, MoneyCurrencyInput } from '../shared/currency';
 import { FormError, SimilarNames, useSubmit } from '../shared/forms';
 import { useMaterialOptions } from '../shared/pickers';
 
@@ -27,13 +28,25 @@ interface State {
   category: string;
   unit: string;
   defaultPrice: string;
+  /** The currency of the price (and of new sales); null until the user chooses one in a new service. */
+  currencyId: number | null;
   description: string;
   isActive: boolean;
   lines: Line[];
 }
 
 let seq = 1;
-const blank = (): State => ({ name: '', type: 'normal', category: '', unit: '', defaultPrice: '', description: '', isActive: true, lines: [] });
+const blank = (): State => ({
+  name: '',
+  type: 'normal',
+  category: '',
+  unit: '',
+  defaultPrice: '',
+  currencyId: null,
+  description: '',
+  isActive: true,
+  lines: [],
+});
 
 export function ServiceForm({
   open,
@@ -46,8 +59,8 @@ export function ServiceForm({
   serviceId?: number | null;
   onSaved?: (id: number) => void;
 }) {
-  const { settings } = useSettings();
   const money = useMoney();
+  const { defaultId, format } = useCurrencies();
   const t = useT();
   const f = useFormat();
   const [form, setForm] = useState<State>(blank());
@@ -69,7 +82,8 @@ export function ServiceForm({
             type: s.type,
             category: s.category ?? '',
             unit: s.unit ?? '',
-            defaultPrice: s.defaultPrice ? centsToInput(s.defaultPrice, settings.currencyDecimals) : '',
+            defaultPrice: s.defaultPrice ? centsToInput(s.defaultPrice, format(s.currencyId).currencyDecimals) : '',
+            currencyId: s.currencyId,
             description: s.description ?? '',
             isActive: s.isActive,
             lines: s.materials.map((m) => ({ key: seq++, materialId: m.materialId, quantity: String(m.quantity) })),
@@ -92,14 +106,31 @@ export function ServiceForm({
   const dirty = JSON.stringify(form) !== JSON.stringify(initial.current);
   const typeLocked = !!existing && existing.salesCount > 0;
 
-  const unitCost = useMemo(
+  // The materials of the lines that have a price, with the currency of that price.
+  const priced = useMemo(
     () =>
-      form.lines.reduce((sum, l) => {
+      form.lines.flatMap((l) => {
         const m = materials?.find((x) => x.id === l.materialId);
-        return sum + (m?.currentPrice ? lineTotal(parseQty(l.quantity) ?? 0, m.currentPrice) : 0);
-      }, 0),
+        return m && m.currentPrice !== null && m.currencyId ? [{ line: l, price: m.currentPrice, currencyId: m.currencyId }] : [];
+      }),
     [form.lines, materials],
   );
+  // A new service is priced in the currency of its materials when they are all bought in one currency, until the user
+  // chooses a currency or types a price; otherwise in the default currency.
+  const materialsCurrency = useMemo(() => {
+    const ids = new Set(priced.map((p) => p.currencyId));
+    return form.type === 'normal' && ids.size === 1 ? Array.from(ids)[0] : null;
+  }, [priced, form.type]);
+  const currencyId = form.currencyId ?? materialsCurrency ?? defaultId;
+
+  // The materials' cost of one unit, by currency: amounts in different currencies are never added together.
+  const costs = useMemo(
+    () => sumByCurrency(priced.map((p) => ({ currencyId: p.currencyId, amount: lineTotal(parseQty(p.line.quantity) ?? 0, p.price) }))),
+    [priced],
+  );
+  const sameCost = costs.find((c) => c.currencyId === currencyId)?.amount ?? 0;
+  // Materials bought in another currency cannot be taken from the price (no exchange rates).
+  const otherCosts = costs.filter((c) => c.currencyId !== currencyId);
   const price = parseMoney(form.defaultPrice) ?? 0;
 
   const save = async () => {
@@ -109,6 +140,7 @@ export function ServiceForm({
       category: form.category || null,
       unit: form.unit || null,
       defaultPrice: parseMoney(form.defaultPrice) ?? 0,
+      currencyId,
       description: form.description || null,
       isActive: form.isActive,
       materials:
@@ -182,14 +214,27 @@ export function ServiceForm({
               <Input value={form.category} onChange={(e) => set({ category: e.target.value })} />
             </Field>
           </div>
-          <div className="grid grid-cols-3 gap-4">
-            <Field label={t('Usual price')} hint={form.type === 'restaurant' ? t('Optional for restaurants') : t('Filled in when you record a sale')} error={errors.defaultPrice}>
-              <MoneyInput value={form.defaultPrice} onChange={(defaultPrice) => set({ defaultPrice })} invalid={!!errors.defaultPrice} />
+          <div className="grid grid-cols-4 gap-4">
+            {/* The price and its currency, which is also the currency of new sales of the service. */}
+            <Field
+              label={t('Usual price')}
+              hint={form.type === 'restaurant' ? t('Optional for restaurants') : t('Filled in when you record a sale')}
+              error={errors.defaultPrice ?? errors.currencyId}
+              className="col-span-2"
+            >
+              <MoneyCurrencyInput
+                value={form.defaultPrice}
+                // A typed price keeps the currency it was typed in: adding materials bought in another currency later
+                // must not change the currency under the number.
+                onChange={(defaultPrice) => set({ defaultPrice, currencyId: form.currencyId ?? (defaultPrice.trim() ? currencyId : null) })}
+                currencyId={currencyId}
+                onCurrencyChange={(id) => set({ currencyId: id })}
+                invalid={!!errors.defaultPrice}
+              />
             </Field>
             <Field label={t('Sold per')} hint={t('e.g. job, hour, person, cake')} error={errors.unit}>
               <Input value={form.unit} onChange={(e) => set({ unit: e.target.value })} placeholder={form.type === 'restaurant' ? t('day') : t('job')} />
             </Field>
-            <div />
           </div>
           <Field label={t('Description')} hint={t('Optional')} error={errors.description}>
             <Textarea rows={2} value={form.description} onChange={(e) => set({ description: e.target.value })} />
@@ -224,7 +269,7 @@ export function ServiceForm({
                         invalid={!!errors[`materials.${i}.quantity`]}
                       />
                       <div className="flex h-10 items-center justify-end text-sm tabular-nums text-slate-600">
-                        {m?.currentPrice ? money(lineTotal(parseQty(l.quantity) ?? 0, m.currentPrice)) : '—'}
+                        {m?.currentPrice ? money(lineTotal(parseQty(l.quantity) ?? 0, m.currentPrice), m.currencyId) : '—'}
                       </div>
                       <IconButton icon={Trash2} label={t('Remove')} tone="danger" onClick={() => set({ lines: form.lines.filter((x) => x.key !== l.key) })} />
                     </div>
@@ -237,11 +282,21 @@ export function ServiceForm({
               {form.lines.length > 0 && (
                 <div className="rounded-b-2xl border-t border-slate-100 bg-slate-50 px-4 py-3 text-sm text-slate-600">
                   {t("Estimated material cost per {unit} at today's prices:", { unit: form.unit || t('unit') })}{' '}
-                  <b className="text-slate-900">{money(unitCost)}</b>
+                  <Amounts amounts={costs} empty={money(0, currencyId)} className="font-bold text-slate-900" />
                   {price > 0 && (
                     <>
                       {' '}
-                      · {t('estimated profit')} <b className="text-emerald-700">{money(price - unitCost)}</b> ({f.pct((price - unitCost) / price, 0)})
+                      · {t('estimated profit')} <b className="text-emerald-700">{money(price - sameCost, currencyId)}</b>
+                      {otherCosts.length ? (
+                        <>
+                          {' '}
+                          <span title={t('Materials bought in another currency')}>
+                            <Amounts amounts={otherCosts} negative className="font-bold text-rose-700" />
+                          </span>
+                        </>
+                      ) : (
+                        <> ({f.pct((price - sameCost) / price, 0)})</>
+                      )}
                     </>
                   )}
                 </div>

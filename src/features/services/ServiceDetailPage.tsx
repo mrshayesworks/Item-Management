@@ -1,4 +1,4 @@
-import { lineTotal } from '@shared/money';
+import { lineTotal, sumByCurrency } from '@shared/money';
 import { ArrowLeft, BarChart3, CalendarClock, Hash, Pencil, Plus, ReceiptText, Trash2, TrendingUp, UtensilsCrossed, Wrench } from 'lucide-react';
 import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
@@ -6,10 +6,11 @@ import { Button } from '@/components/ui/Button';
 import { Badge, Card, Hint, PageHeader, Pagination, StatCard, TypeBadge } from '@/components/ui/Display';
 import { ErrorState, LoadingBlock, useConfirm, useToast } from '@/components/ui/Feedback';
 import { api, errorMessage } from '@/lib/api';
+import { useMoney } from '@/lib/currencies';
 import { useQuery } from '@/lib/hooks';
 import { useFormat, useT } from '@/lib/i18n';
-import { useMoney } from '@/lib/settings';
 import { useActions } from '../actions/ActionsProvider';
+import { Amounts } from '../shared/currency';
 import { SalesTable } from '../shared/tables';
 import { ServiceForm } from './ServiceForm';
 
@@ -30,7 +31,10 @@ export function ServiceDetailPage() {
   if (error && !s) return <ErrorState error={error} onRetry={reload} />;
   if (!s) return <LoadingBlock />;
 
-  const unitCost = s.materials.reduce((sum, m) => sum + (m.currentPrice ? lineTotal(m.quantity, m.currentPrice) : 0), 0);
+  // The materials' cost of one unit, by currency (each material in the currency of its price, never added together).
+  const unitCosts = sumByCurrency(
+    s.materials.flatMap((m) => (m.currentPrice !== null && m.currencyId ? [{ currencyId: m.currencyId, amount: lineTotal(m.quantity, m.currentPrice) }] : [])),
+  );
   const unit = s.unit || t('unit');
   const remove = async () => {
     const ok = await confirm({ title: t('Delete "{name}"?', { name: s.name }), message: t('This service will be removed.'), confirmText: t('Delete service') });
@@ -79,12 +83,13 @@ export function ServiceDetailPage() {
         }
       />
       <div className="mb-5 grid grid-cols-2 gap-3 xl:grid-cols-4">
-        <StatCard label={t('Revenue this month')} value={money(s.monthRevenue)} icon={TrendingUp} tone="green" />
-        <StatCard label={t('Revenue (all time)')} value={money(s.revenueTotal)} icon={ReceiptText} />
+        {/* Revenue by currency (sales can be in another currency than the usual price). */}
+        <StatCard label={t('Revenue this month')} value={<Amounts amounts={s.monthRevenue} empty={money(0, s.currencyId)} />} icon={TrendingUp} tone="green" />
+        <StatCard label={t('Revenue (all time)')} value={<Amounts amounts={s.revenueTotal} empty={money(0, s.currencyId)} />} icon={ReceiptText} />
         <StatCard label={t('Number of sales')} value={s.salesCount} icon={Hash} tone="sky" />
         <StatCard
           label={t('Usual price')}
-          value={s.defaultPrice ? money(s.defaultPrice) : '—'}
+          value={s.defaultPrice ? money(s.defaultPrice, s.currencyId) : '—'}
           sub={s.lastSaleDate ? t('Last sale {date}', { date: f.date(s.lastSaleDate) }) : t('No sales yet')}
           icon={CalendarClock}
           tone="violet"
@@ -117,15 +122,17 @@ export function ServiceDetailPage() {
                       <td className="num">
                         {f.qty(m.quantity)} {m.unit}
                       </td>
-                      <td className="num">{m.currentPrice !== null ? money(m.currentPrice) : '—'}</td>
-                      <td className="num font-medium">{m.currentPrice !== null ? money(lineTotal(m.quantity, m.currentPrice)) : '—'}</td>
+                      <td className="num">{m.currentPrice !== null ? money(m.currentPrice, m.currencyId) : '—'}</td>
+                      <td className="num font-medium">{m.currentPrice !== null ? money(lineTotal(m.quantity, m.currentPrice), m.currencyId) : '—'}</td>
                     </tr>
                   ))}
                 </tbody>
                 <tfoot>
                   <tr>
                     <td colSpan={3}>{t('Estimated material cost per {unit}', { unit })}</td>
-                    <td className="num">{money(unitCost)}</td>
+                    <td className="num">
+                      <Amounts amounts={unitCosts} empty={money(0, s.currencyId)} />
+                    </td>
                   </tr>
                 </tfoot>
               </table>

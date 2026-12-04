@@ -1,4 +1,5 @@
-import type { MaterialListItem, StatusFilter } from '@shared/types';
+import { sumByCurrency } from '@shared/money';
+import type { CurrencyAmount, MaterialListItem, MoneySummary, StatusFilter } from '@shared/types';
 import {
   ArrowDownRight,
   ArrowUpRight,
@@ -22,12 +23,13 @@ import { EmptyState, ErrorState, LoadingBlock, useConfirm, useToast } from '@/co
 import { Select } from '@/components/ui/Form';
 import { api, errorMessage } from '@/lib/api';
 import { cn } from '@/lib/cn';
+import { useCurrencies, useMoney } from '@/lib/currencies';
 import { useDebounced, useNewParam, useQuery, useSessionState, useTab } from '@/lib/hooks';
 import { useFormat, useT } from '@/lib/i18n';
-import { useMoney } from '@/lib/settings';
 import { useActions } from '../actions/ActionsProvider';
 import { useServiceOptions } from '../shared/pickers';
 import { ContactCell } from '../shared/contact';
+import { Amounts } from '../shared/currency';
 import { PurchasesTable, centsToNumber, useCsvExport } from '../shared/tables';
 
 /** Non-breaking spaces inside a date, so a small grey line can wrap before the date but not inside it. */
@@ -89,6 +91,7 @@ export function MaterialsPage() {
   );
 }
 
+/** The change from the previous price (pass previous = null when it is in another currency: no exchange rates). */
 function PriceTrend({ current, previous }: { current: number | null; previous: number | null }) {
   const t = useT();
   const f = useFormat();
@@ -108,6 +111,7 @@ function PriceTrend({ current, previous }: { current: number | null; previous: n
 
 function MaterialsList({ onEdit, onNew }: { onEdit: (m: MaterialListItem) => void; onNew: () => void }) {
   const money = useMoney();
+  const { list, get, defaultId } = useCurrencies();
   const t = useT();
   const f = useFormat();
   const navigate = useNavigate();
@@ -126,14 +130,43 @@ function MaterialsList({ onEdit, onNew }: { onEdit: (m: MaterialListItem) => voi
   const { data: categories } = useQuery(() => api('materials.categories'), []);
   const { data: services } = useServiceOptions();
 
-  const totals = useMemo(
-    () => ({
-      count: data?.length ?? 0,
-      unpaid: (data ?? []).reduce((s, m) => s + m.unpaidTotal, 0),
-      bought: (data ?? []).reduce((s, m) => s + m.purchasesTotal, 0),
-    }),
-    [data],
-  );
+  // Totals by currency (the default currency first): amounts in different currencies are never added together.
+  const totals = useMemo(() => {
+    const sum = (pick: (m: MaterialListItem) => CurrencyAmount[]) => {
+      const sums = sumByCurrency((data ?? []).flatMap(pick));
+      return list.flatMap((c) => sums.filter((s) => s.currencyId === c.id));
+    };
+    return { count: data?.length ?? 0, unpaid: sum((m) => m.unpaidTotal), bought: sum((m) => m.purchasesTotal) };
+  }, [data, list]);
+
+  // One row per material and currency: the price, and what was bought and is still unpaid in that currency.
+  // Quantities are written on the first row only (they are not split by currency).
+  const exportRows = () =>
+    (data ?? []).flatMap((m) => {
+      const priceCurrency = m.currentPrice !== null ? m.currencyId : null;
+      const ids = Array.from(
+        new Set([...(priceCurrency ? [priceCurrency] : []), ...m.purchasesTotal.map((a) => a.currencyId), ...m.unpaidTotal.map((a) => a.currencyId)]),
+      );
+      const amountIn = (amounts: CurrencyAmount[], id: number) => centsToNumber(amounts.find((a) => a.currencyId === id)?.amount ?? 0);
+      return (ids.length ? ids : [defaultId]).map((id, i) => [
+        m.name,
+        m.category,
+        m.unit,
+        get(id)?.code ?? '',
+        m.currentPrice !== null && id === priceCurrency ? centsToNumber(m.currentPrice) : null,
+        m.currentPrice !== null && id === priceCurrency ? m.priceDate : null,
+        i === 0 ? m.stockQty : null,
+        i === 0 ? m.purchasedQty : null,
+        i === 0 ? m.usedQty : null,
+        amountIn(m.purchasesTotal, id),
+        amountIn(m.unpaidTotal, id),
+        m.supplierName,
+        m.supplierCompany,
+        m.supplierPhone,
+        m.serviceName,
+        m.lastOrderDate,
+      ]);
+    });
 
   const remove = async (m: MaterialListItem) => {
     const ok = await confirm({
@@ -181,6 +214,7 @@ function MaterialsList({ onEdit, onNew }: { onEdit: (m: MaterialListItem) => voi
                 t('Material'),
                 t('Category'),
                 t('Unit'),
+                t('Currency'),
                 t('Current price'),
                 t('Price since'),
                 t('Stock (estimated)'),
@@ -194,23 +228,7 @@ function MaterialsList({ onEdit, onNew }: { onEdit: (m: MaterialListItem) => voi
                 t('Used for'),
                 t('Last order'),
               ],
-              (data ?? []).map((m) => [
-                m.name,
-                m.category,
-                m.unit,
-                m.currentPrice !== null ? centsToNumber(m.currentPrice) : null,
-                m.priceDate,
-                m.stockQty,
-                m.purchasedQty,
-                m.usedQty,
-                centsToNumber(m.purchasesTotal),
-                centsToNumber(m.unpaidTotal),
-                m.supplierName,
-                m.supplierCompany,
-                m.supplierPhone,
-                m.serviceName,
-                m.lastOrderDate,
-              ]),
+              exportRows(),
             )
           }
         >
@@ -220,8 +238,13 @@ function MaterialsList({ onEdit, onNew }: { onEdit: (m: MaterialListItem) => voi
 
       <div className="grid grid-cols-3 gap-3">
         <StatCard label={t('Registered materials')} value={totals.count} icon={Package} />
-        <StatCard label={t('Bought (all orders)')} value={money(totals.bought)} icon={ShoppingCart} tone="sky" />
-        <StatCard label={t('Still to pay to sellers')} value={money(totals.unpaid)} icon={Wallet} tone={totals.unpaid ? 'red' : 'slate'} />
+        <StatCard label={t('Bought (all orders)')} value={<Amounts amounts={totals.bought} />} icon={ShoppingCart} tone="sky" />
+        <StatCard
+          label={t('Still to pay to sellers')}
+          value={<Amounts amounts={totals.unpaid} />}
+          icon={Wallet}
+          tone={totals.unpaid.length ? 'red' : 'slate'}
+        />
       </div>
 
       <div className={cn('card overflow-hidden transition-opacity', loading && data && 'opacity-60')}>
@@ -268,8 +291,8 @@ function MaterialsList({ onEdit, onNew }: { onEdit: (m: MaterialListItem) => voi
                     <td className="num">
                       {m.currentPrice !== null ? (
                         <>
-                          <span className="font-medium text-slate-900">{money(m.currentPrice)}</span>
-                          <PriceTrend current={m.currentPrice} previous={m.previousPrice} />
+                          <span className="font-medium text-slate-900">{money(m.currentPrice, m.currencyId)}</span>
+                          <PriceTrend current={m.currentPrice} previous={m.previousCurrencyId === m.currencyId ? m.previousPrice : null} />
                           <div className="whitespace-normal text-xs text-slate-400">{t('since {date}', { date: keepTogether(f.date(m.priceDate)) })}</div>
                         </>
                       ) : (
@@ -297,7 +320,9 @@ function MaterialsList({ onEdit, onNew }: { onEdit: (m: MaterialListItem) => voi
                         <span className="text-slate-400">{t('General')}</span>
                       )}
                     </td>
-                    <td className={cn('num', m.unpaidTotal ? 'font-medium text-rose-700' : 'text-slate-400')}>{m.unpaidTotal ? money(m.unpaidTotal) : '—'}</td>
+                    <td className={cn('num', m.unpaidTotal.length ? 'font-medium text-rose-700' : 'text-slate-400')}>
+                      <Amounts amounts={m.unpaidTotal} empty="—" />
+                    </td>
                     <td className="hidden whitespace-nowrap text-slate-600 min-[1440px]:table-cell">{m.lastOrderDate ? f.date(m.lastOrderDate) : '—'}</td>
                     <td className="col-actions" onClick={(e) => e.stopPropagation()}>
                       <div className="flex justify-end gap-0.5">
@@ -322,6 +347,7 @@ function MaterialsList({ onEdit, onNew }: { onEdit: (m: MaterialListItem) => voi
 
 function OrdersList() {
   const money = useMoney();
+  const { get, defaultId } = useCurrencies();
   const t = useT();
   const f = useFormat();
   const actions = useActions();
@@ -335,6 +361,13 @@ function OrdersList() {
   useEffect(() => setPage(1), [query]);
   const { data, error, loading, reload } = useQuery(() => api('purchases.list', { ...query, page, pageSize: 50 }), [query, page]);
 
+  // The totals come by currency: amounts in different currencies are never added together.
+  const summary = (pick: (s: MoneySummary) => number) =>
+    (data?.summary ?? []).map((s) => ({ currencyId: s.currencyId, amount: pick(s) })).filter((a) => a.amount !== 0);
+  const inText = (amounts: CurrencyAmount[]) =>
+    amounts.length ? amounts.map((a) => money(a.amount, a.currencyId)).join(', ') : money(0, defaultId);
+  const owed = summary((s) => s.balance);
+
   const doExport = async () => {
     const all = await api('purchases.list', { ...query, page: 1, pageSize: 100000 });
     await exportCsv(
@@ -344,6 +377,7 @@ function OrdersList() {
         t('Material'),
         t('Quantity'),
         t('Unit'),
+        t('Currency'),
         t('Price per unit'),
         t('Total'),
         t('Amount paid'),
@@ -362,6 +396,7 @@ function OrdersList() {
         p.materialName,
         p.quantity,
         p.unit,
+        get(p.currencyId)?.code ?? '',
         centsToNumber(p.unitCost),
         centsToNumber(p.total),
         centsToNumber(p.paid),
@@ -395,20 +430,25 @@ function OrdersList() {
         </Button>
       </div>
       <div className="grid grid-cols-3 gap-3">
-        <StatCard label={t('Orders')} value={data ? data.summary.count : '—'} sub={`${f.date(range.from)} – ${f.date(range.to)}`} icon={ShoppingCart} />
+        <StatCard
+          label={t('Orders')}
+          value={data ? data.summary.reduce((n, s) => n + s.count, 0) : '—'}
+          sub={`${f.date(range.from)} – ${f.date(range.to)}`}
+          icon={ShoppingCart}
+        />
         <StatCard
           label={t('Total bought')}
-          value={data ? money(data.summary.total) : '—'}
-          sub={data ? t('{amount} paid', { amount: money(data.summary.paid) }) : undefined}
+          value={data ? <Amounts amounts={summary((s) => s.total)} /> : '—'}
+          sub={data ? t('{amount} paid', { amount: inText(summary((s) => s.paid)) }) : undefined}
           icon={Package}
           tone="sky"
         />
         <StatCard
           label={t('Still to pay')}
-          value={data ? money(data.summary.balance) : '—'}
+          value={data ? <Amounts amounts={owed} /> : '—'}
           sub={t('for these orders')}
           icon={Wallet}
-          tone={data?.summary.balance ? 'red' : 'slate'}
+          tone={owed.length ? 'red' : 'slate'}
         />
       </div>
       <div className={cn('card overflow-hidden transition-opacity', loading && data && 'opacity-60')}>
@@ -506,7 +546,9 @@ function StockCounts({ onNew }: { onNew: () => void }) {
                     <td className="whitespace-nowrap font-medium text-slate-900">{f.date(c.countDate)}</td>
                     <td>{c.serviceName}</td>
                     <td className="num">{c.lineCount}</td>
-                    <td className="num font-medium">{money(c.totalValue)}</td>
+                    <td className="num font-medium">
+                      <Amounts amounts={c.values} />
+                    </td>
                     <td className="col-actions" onClick={(e) => e.stopPropagation()}>
                       <IconButton icon={Trash2} label={t('Delete count')} tone="danger" onClick={() => void remove(c.id)} />
                     </td>
@@ -535,15 +577,17 @@ function StockCounts({ onNew }: { onNew: () => void }) {
                       <td className="num">
                         {f.qty(l.quantity)} {l.unit}
                       </td>
-                      <td className="num">{money(l.unitCost)}</td>
-                      <td className="num font-medium">{money(l.value)}</td>
+                      <td className="num">{money(l.unitCost, l.currencyId)}</td>
+                      <td className="num font-medium">{money(l.value, l.currencyId)}</td>
                     </tr>
                   ))}
                 </tbody>
                 <tfoot>
                   <tr>
                     <td colSpan={3}>{t('Total value')}</td>
-                    <td className="num">{money(detail.totalValue)}</td>
+                    <td className="num">
+                      <Amounts amounts={detail.values} />
+                    </td>
                   </tr>
                 </tfoot>
               </table>

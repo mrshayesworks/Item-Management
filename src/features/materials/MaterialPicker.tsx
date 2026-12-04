@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Combobox } from '@/components/ui/Combobox';
+import { useMoney } from '@/lib/currencies';
 import { useT } from '@/lib/i18n';
-import { useMoney } from '@/lib/settings';
 import { useMaterialOptions } from '../shared/pickers';
 import { MaterialForm } from './MaterialForm';
 
@@ -29,7 +29,7 @@ export function MaterialPicker({
         .map((m) => ({
           value: m.id,
           label: m.name,
-          hint: [m.currentPrice !== null ? t('{price} per {unit}', { price: money(m.currentPrice), unit: m.unit }) : m.unit, m.category]
+          hint: [m.currentPrice !== null ? t('{price} per {unit}', { price: money(m.currentPrice, m.currencyId), unit: m.unit }) : m.unit, m.category]
             .filter(Boolean)
             .join(' · '),
           keywords: m.category,

@@ -1,20 +1,34 @@
 import type { Payment } from '@shared/types';
-import { HandCoins, Pencil, Trash2 } from 'lucide-react';
+import { HandCoins, Pencil, Printer, Trash2 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { Button, IconButton } from '@/components/ui/Button';
 import { Badge, DetailList, MethodLabel, StatusBadge, TypeBadge } from '@/components/ui/Display';
 import { ErrorState, LoadingBlock, useConfirm, useToast } from '@/components/ui/Feedback';
 import { Drawer } from '@/components/ui/Overlay';
-import { api, errorMessage } from '@/lib/api';
+import { ApiError, api, errorMessage } from '@/lib/api';
 import { cn } from '@/lib/cn';
 import { useQuery } from '@/lib/hooks';
+import { currencyLabel, useCurrencies, useMoney } from '@/lib/currencies';
 import { useFormat, useT } from '@/lib/i18n';
-import { useMoney } from '@/lib/settings';
 import { contactLabel } from '../shared/contact';
 import { useActions } from './ActionsProvider';
 
-function AmountSummary({ total, paid, balance, inbound }: { total: number; paid: number; balance: number; inbound: boolean }) {
-  const money = useMoney();
+function AmountSummary({
+  total,
+  paid,
+  balance,
+  inbound,
+  currencyId,
+}: {
+  total: number;
+  paid: number;
+  balance: number;
+  inbound: boolean;
+  /** The currency of the sale or order (its payments are in it too). */
+  currencyId: number;
+}) {
+  const format = useMoney();
+  const money = (cents: number) => format(cents, currencyId);
   const t = useT();
   return (
     <div className="grid grid-cols-3 gap-3 rounded-2xl bg-slate-50 p-4">
@@ -34,8 +48,19 @@ function AmountSummary({ total, paid, balance, inbound }: { total: number; paid:
   );
 }
 
-function PaymentsList({ payments, canAdd, onAdd, addLabel }: { payments: Payment[]; canAdd: boolean; onAdd: () => void; addLabel: string }) {
+function PaymentsList({
+  payments,
+  canAdd,
+  onAdd,
+  addLabel,
+}: {
+  payments: Payment[];
+  canAdd: boolean;
+  onAdd: () => void;
+  addLabel: string;
+}) {
   const money = useMoney();
+  const shown = (p: Payment) => money(p.amount, p.currencyId);
   const t = useT();
   const f = useFormat();
   const actions = useActions();
@@ -58,7 +83,7 @@ function PaymentsList({ payments, canAdd, onAdd, addLabel }: { payments: Payment
           {payments.map((p) => (
             <li key={p.id} className="flex items-center gap-3 px-4 py-2.5">
               <div className="min-w-0 flex-1">
-                <div className="font-medium tabular-nums text-slate-900">{money(p.amount)}</div>
+                <div className="font-medium tabular-nums text-slate-900">{shown(p)}</div>
                 <div className="text-xs text-slate-500">
                   {f.date(p.paymentDate)} · <MethodLabel method={p.method} className="text-xs" />
                   {p.note ? ` · ${p.note}` : ''}
@@ -73,7 +98,7 @@ function PaymentsList({ payments, canAdd, onAdd, addLabel }: { payments: Payment
                   const ok = await confirm({
                     title: t('Delete this payment?'),
                     message: t('{amount} on {date} will be removed and the bill will show as unpaid again.', {
-                      amount: money(p.amount),
+                      amount: shown(p),
                       date: f.date(p.paymentDate),
                     }),
                     confirmText: t('Delete payment'),
@@ -97,6 +122,7 @@ function PaymentsList({ payments, canAdd, onAdd, addLabel }: { payments: Payment
 
 export function SaleDrawer({ saleId, onClose }: { saleId: number | null; onClose: () => void }) {
   const money = useMoney();
+  const { get: getCurrency } = useCurrencies();
   const t = useT();
   const f = useFormat();
   const actions = useActions();
@@ -143,6 +169,9 @@ export function SaleDrawer({ saleId, onClose }: { saleId: number | null; onClose
             <Button variant="primary" icon={Pencil} onClick={() => actions.editSale(current.id)}>
               {t('Edit sale')}
             </Button>
+            <Button icon={Printer} onClick={() => actions.openReceipt(current.id)}>
+              {t('Receipt (print or PDF)')}
+            </Button>
             <Button variant="ghost" icon={Trash2} className="ml-auto text-rose-600 hover:bg-rose-50 hover:text-rose-700" onClick={() => void remove()}>
               {t('Delete')}
             </Button>
@@ -156,7 +185,7 @@ export function SaleDrawer({ saleId, onClose }: { saleId: number | null; onClose
         <LoadingBlock />
       ) : (
         <div className="space-y-6">
-          <AmountSummary total={current.total} paid={current.paid} balance={current.balance} inbound />
+          <AmountSummary total={current.total} paid={current.paid} balance={current.balance} inbound currencyId={current.currencyId} />
           <DetailList
             items={[
               {
@@ -171,8 +200,9 @@ export function SaleDrawer({ saleId, onClose }: { saleId: number | null; onClose
               },
               ...(current.buyerId ? [{ label: t('Company'), value: current.buyerCompany ?? '—' }] : []),
               { label: t('Phone'), value: current.buyerPhone ?? '—' },
-              { label: t('Quantity × price'), value: `${f.qty(current.quantity)} × ${money(current.unitPrice)}` },
-              { label: t('Discount'), value: current.discount ? money(current.discount) : '—' },
+              { label: t('Currency'), value: currencyLabel(getCurrency(current.currencyId)) || '—' },
+              { label: t('Quantity × price'), value: `${f.qty(current.quantity)} × ${money(current.unitPrice, current.currencyId)}` },
+              { label: t('Discount'), value: current.discount ? money(current.discount, current.currencyId) : '—' },
               { label: t('Payment method'), value: <MethodLabel method={current.paymentMethod} /> },
               {
                 label: t('Pay-by date'),
@@ -214,19 +244,37 @@ export function SaleDrawer({ saleId, onClose }: { saleId: number | null; onClose
                           <td className="num">
                             {f.qty(m.quantity)} {m.unit}
                           </td>
-                          <td className="num">{money(m.unitCost)}</td>
-                          <td className="num font-medium">{money(m.totalCost)}</td>
+                          <td className="num">{money(m.unitCost, m.currencyId)}</td>
+                          <td className="num font-medium">{money(m.totalCost, m.currencyId)}</td>
                         </tr>
                       ))}
                     </tbody>
                     <tfoot>
                       <tr>
+                        <td colSpan={3}>{t('Material cost')}</td>
+                        <td className="num">
+                          {(current.materialCost !== 0 || !current.otherCosts.length) && <div>{money(current.materialCost, current.currencyId)}</div>}
+                          {current.otherCosts.map((c) => (
+                            <div key={c.currencyId}>{money(c.amount, c.currencyId)}</div>
+                          ))}
+                        </td>
+                      </tr>
+                      <tr>
                         <td colSpan={3}>
-                          {t('Material cost')} · {t('Profit')}
+                          {t('Profit')}
+                          {current.otherCosts.length > 0 && (
+                            <div className="text-xs font-normal text-slate-500">
+                              {t('Materials bought in another currency are not taken from the price: there is no exchange rate.')}
+                            </div>
+                          )}
                         </td>
                         <td className="num">
-                          {money(current.materialCost)} ·{' '}
-                          <span className={current.profit < 0 ? 'text-rose-700' : 'text-emerald-700'}>{money(current.profit)}</span>
+                          <span className={current.profit < 0 ? 'text-rose-700' : 'text-emerald-700'}>{money(current.profit, current.currencyId)}</span>
+                          {current.otherCosts.map((c) => (
+                            <div key={c.currencyId} className="text-rose-700">
+                              −{money(c.amount, c.currencyId)}
+                            </div>
+                          ))}
                         </td>
                       </tr>
                     </tfoot>
@@ -253,6 +301,7 @@ export function SaleDrawer({ saleId, onClose }: { saleId: number | null; onClose
 
 export function PurchaseDrawer({ purchaseId, onClose }: { purchaseId: number | null; onClose: () => void }) {
   const money = useMoney();
+  const { get: getCurrency } = useCurrencies();
   const t = useT();
   const f = useFormat();
   const actions = useActions();
@@ -270,7 +319,15 @@ export function PurchaseDrawer({ purchaseId, onClose }: { purchaseId: number | n
     });
     if (!ok) return;
     try {
-      await api('purchases.delete', p.id);
+      try {
+        await api('purchases.delete', p.id);
+      } catch (err) {
+        // Part of the order is already used in sales: deleting it would push the stock below zero.
+        if (!(err instanceof ApiError && err.code === 'CONFIRM')) throw err;
+        const sure = await confirm({ title: t('Please confirm'), message: err.message, confirmText: t('Delete order'), cancelText: t('No, go back') });
+        if (!sure) return;
+        await api('purchases.delete', { id: p.id, force: true });
+      }
       toast.success(t('Order deleted'));
       onClose();
     } catch (err) {
@@ -304,7 +361,7 @@ export function PurchaseDrawer({ purchaseId, onClose }: { purchaseId: number | n
         <LoadingBlock />
       ) : (
         <div className="space-y-6">
-          <AmountSummary total={p.total} paid={p.paid} balance={p.balance} inbound={false} />
+          <AmountSummary total={p.total} paid={p.paid} balance={p.balance} inbound={false} currencyId={p.currencyId} />
           <DetailList
             items={[
               {
@@ -315,7 +372,8 @@ export function PurchaseDrawer({ purchaseId, onClose }: { purchaseId: number | n
                   </Link>
                 ),
               },
-              { label: t('Quantity × price'), value: `${f.qty(p.quantity)} ${p.unit} × ${money(p.unitCost)}` },
+              { label: t('Quantity × price'), value: `${f.qty(p.quantity)} ${p.unit} × ${money(p.unitCost, p.currencyId)}` },
+              { label: t('Currency'), value: currencyLabel(getCurrency(p.currencyId)) || '—' },
               {
                 label: t('Seller'),
                 value: p.supplierId ? (

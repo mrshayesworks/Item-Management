@@ -1,6 +1,6 @@
-import { CURRENCY_SUGGESTIONS } from '@shared/constants';
+import { COMMON_CURRENCIES, currencyCodeFor } from '@shared/constants';
 import { formatMoney } from '@shared/money';
-import type { Settings } from '@shared/types';
+import type { CurrencyInput, Settings } from '@shared/types';
 import { ArrowRight, Package, ShieldCheck, Sparkles, SquarePen } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Button } from '@/components/ui/Button';
@@ -8,19 +8,26 @@ import { useToast } from '@/components/ui/Feedback';
 import { ChoiceCards, Field, Input, SegmentedControl } from '@/components/ui/Form';
 import { api, errorMessage } from '@/lib/api';
 import { cn } from '@/lib/cn';
+import { useCurrencies } from '@/lib/currencies';
 import { useI18n } from '@/lib/i18n';
 import { useSettings } from '@/lib/settings';
 import { LanguageButtons } from './LanguageCard';
 
-/** First start: language, business name, currency and text size, then empty or sample data. */
+type Choice = Required<Pick<CurrencyInput, 'code' | 'position' | 'decimals'>> & { symbol: string; name?: string };
+
+const USD: Choice = { code: 'USD', symbol: '$', position: 'before', decimals: 2 };
+
+/** First start: language, business name, main currency and text size, then empty or sample data. */
 export function WelcomeScreen() {
   const { update } = useSettings();
   const { t, payload, language, locale, apply } = useI18n();
+  const { list: currencies, defaultId } = useCurrencies();
   const toast = useToast();
   const [name, setName] = useState('');
-  const [symbol, setSymbol] = useState('$');
-  const [position, setPosition] = useState<Settings['currencyPosition']>('before');
-  const [decimals, setDecimals] = useState(2);
+  // The main currency (more can be added later: each order, service and sale has its own currency).
+  const [currency, setCurrency] = useState<Choice>(USD);
+  // A currency prepared for this computer that is not in the common list.
+  const [custom, setCustom] = useState<Choice | null>(null);
   const [textSize, setTextSize] = useState<Settings['textSize']>('normal');
   const [mode, setMode] = useState<'empty' | 'demo'>('empty');
   const [busy, setBusy] = useState(false);
@@ -30,9 +37,20 @@ export function WelcomeScreen() {
   useEffect(() => {
     api('config.defaults')
       .then((d) => {
-        setSymbol(d.currencySymbol);
-        setPosition(d.currencyPosition);
-        setDecimals(d.currencyDecimals);
+        const code = currencyCodeFor(d.currencySymbol);
+        const common = COMMON_CURRENCIES.find((c) => c.code === code);
+        if (common) {
+          setCurrency({ ...common, position: d.currencyPosition, decimals: d.currencyDecimals });
+        } else if (d.currencySymbol.trim()) {
+          const own: Choice = {
+            code: d.currencySymbol.trim().toUpperCase().slice(0, 10),
+            symbol: d.currencySymbol.trim(),
+            position: d.currencyPosition,
+            decimals: d.currencyDecimals,
+          };
+          setCustom(own);
+          setCurrency(own);
+        }
         setTextSize(d.textSize);
       })
       .catch(() => undefined);
@@ -62,11 +80,19 @@ export function WelcomeScreen() {
         const info = await api('app.info');
         if (info.isEmpty) await api('data.seedDemo');
       }
+      // The chosen currency becomes the default one: it is already in the list, or the default one becomes it.
+      const input: CurrencyInput = {
+        code: currency.code,
+        symbol: currency.symbol,
+        position: currency.position,
+        decimals: currency.decimals,
+        isActive: true,
+        isDefault: true,
+      };
+      const existing = currencies.find((c) => c.code.toUpperCase() === currency.code.toUpperCase());
+      await api('currencies.update', { id: existing?.id ?? defaultId, input });
       await update({
         businessName: name.trim() || (mode === 'demo' ? t('Sunrise Kitchen & Catering') : ''),
-        currencySymbol: symbol.trim(),
-        currencyPosition: position,
-        currencyDecimals: decimals,
         textSize,
         onboarded: true,
       });
@@ -97,20 +123,23 @@ export function WelcomeScreen() {
             <Field label={t('Business name')}>
               <Input value={name} onChange={(e) => setName(e.target.value)} placeholder={t('e.g. Sunrise Café')} />
             </Field>
-            <Field label={t('Currency')}>
-              <div className="flex flex-wrap items-center gap-2">
-                <Input className="w-24" value={symbol} onChange={(e) => setSymbol(e.target.value)} aria-label={t('Currency symbol')} />
-                {CURRENCY_SUGGESTIONS.map((c) => (
+            <Field
+              label={t('Main currency')}
+              hint={t('You can add other currencies later in Settings: each material order, service and sale keeps its own currency.')}
+            >
+              <div className="flex flex-wrap gap-1.5">
+                {[...(custom ? [custom] : []), ...COMMON_CURRENCIES].map((c) => (
                   <button
-                    key={c}
+                    key={c.code}
                     type="button"
-                    onClick={() => setSymbol(c)}
+                    title={c.name ? t(c.name) : undefined}
+                    onClick={() => setCurrency(c)}
                     className={cn(
-                      'h-9 min-w-[2.5rem] rounded-lg border px-2 text-sm font-medium transition',
-                      symbol === c ? 'border-brand-500 bg-brand-50 text-brand-700' : 'border-slate-200 text-slate-600 hover:bg-slate-50',
+                      'h-9 rounded-lg border px-2.5 text-sm transition',
+                      currency.code === c.code ? 'border-brand-500 bg-brand-50 text-brand-700' : 'border-slate-200 text-slate-600 hover:bg-slate-50',
                     )}
                   >
-                    {c}
+                    <span className="font-semibold">{c.symbol}</span> {c.code}
                   </button>
                 ))}
               </div>
@@ -118,18 +147,18 @@ export function WelcomeScreen() {
             <div className="grid grid-cols-3 gap-4">
               <Field label={t('Symbol position')}>
                 <SegmentedControl
-                  value={position}
-                  onChange={setPosition}
+                  value={currency.position}
+                  onChange={(position) => setCurrency((c) => ({ ...c, position }))}
                   options={[
-                    { value: 'before', label: `${symbol}100` },
-                    { value: 'after', label: `100 ${symbol}` },
+                    { value: 'before', label: `${currency.symbol}100` },
+                    { value: 'after', label: `100 ${currency.symbol}` },
                   ]}
                 />
               </Field>
               <Field label={t('Cents')}>
                 <SegmentedControl
-                  value={String(decimals)}
-                  onChange={(v) => setDecimals(Number(v))}
+                  value={String(currency.decimals)}
+                  onChange={(v) => setCurrency((c) => ({ ...c, decimals: Number(v) }))}
                   options={[
                     { value: '2', label: t('Show') },
                     { value: '0', label: t('Hide') },
@@ -138,7 +167,11 @@ export function WelcomeScreen() {
               </Field>
               <Field label={t('Example')}>
                 <div className="flex h-10 items-center text-lg font-semibold text-slate-900">
-                  {formatMoney(123450, { currencySymbol: symbol, currencyPosition: position, currencyDecimals: decimals }, locale)}
+                  {formatMoney(
+                    123450,
+                    { currencySymbol: currency.symbol, currencyPosition: currency.position, currencyDecimals: currency.decimals },
+                    locale,
+                  )}
                 </div>
               </Field>
             </div>

@@ -1,6 +1,7 @@
 import { CONTACT_ROLES } from '../../shared/constants';
 import type {
   Contact,
+  ContactBalance,
   ContactDetail,
   ContactInput,
   ContactListItem,
@@ -10,6 +11,7 @@ import type {
 } from '../../shared/types';
 import type { AppDatabase } from '../db/database';
 import { AppError, Validator, Where, digitsOnly, msg, normalizeKey, nowIso, requireRow, tr } from './common';
+import { sortAmounts } from './currencies';
 import { listLedger } from './payments';
 import { listPurchases } from './purchases';
 import { listSales } from './sales';
@@ -19,35 +21,67 @@ const ROLE_VALUES = CONTACT_ROLES.map((r) => r.value);
 const CONTACT_SQL = `
 SELECT c.id, c.name, c.role, c.company, c.job, c.phone, c.address, c.notes,
   c.created_at AS createdAt, c.updated_at AS updatedAt,
-  COALESCE(sa.cnt, 0) AS salesCount, COALESCE(sa.total, 0) AS salesTotal, COALESCE(sa.paid, 0) AS received,
-  COALESCE(pu.cnt, 0) AS purchasesCount, COALESCE(pu.total, 0) AS purchasesTotal, COALESCE(pu.paid, 0) AS paid,
-  COALESCE(ot.other_in, 0) AS otherIn, COALESCE(ot.other_out, 0) AS otherOut,
+  COALESCE(sa.cnt, 0) AS salesCount, COALESCE(pu.cnt, 0) AS purchasesCount,
   NULLIF(MAX(COALESCE(sa.last_date, ''), COALESCE(pu.last_date, ''), COALESCE(ot.last_date, '')), '') AS lastActivity
 FROM contacts c
 LEFT JOIN (
-  SELECT buyer_id AS cid, COUNT(*) AS cnt, SUM(total) AS total, SUM(paid) AS paid, MAX(sale_date) AS last_date
-  FROM sales_v WHERE buyer_id IS NOT NULL GROUP BY buyer_id
+  SELECT buyer_id AS cid, COUNT(*) AS cnt, MAX(sale_date) AS last_date FROM sales WHERE buyer_id IS NOT NULL GROUP BY buyer_id
 ) sa ON sa.cid = c.id
 LEFT JOIN (
-  SELECT supplier_id AS cid, COUNT(*) AS cnt, SUM(total) AS total, SUM(paid) AS paid, MAX(order_date) AS last_date
-  FROM purchases_v WHERE supplier_id IS NOT NULL GROUP BY supplier_id
+  SELECT supplier_id AS cid, COUNT(*) AS cnt, MAX(order_date) AS last_date
+  FROM purchases WHERE supplier_id IS NOT NULL GROUP BY supplier_id
 ) pu ON pu.cid = c.id
 LEFT JOIN (
-  SELECT contact_id AS cid,
-    SUM(CASE WHEN direction = 'in' THEN amount ELSE 0 END) AS other_in,
-    SUM(CASE WHEN direction = 'out' THEN amount ELSE 0 END) AS other_out,
-    MAX(payment_date) AS last_date
+  SELECT contact_id AS cid, MAX(payment_date) AS last_date
   FROM payments WHERE sale_id IS NULL AND purchase_id IS NULL AND contact_id IS NOT NULL GROUP BY contact_id
 ) ot ON ot.cid = c.id`;
 
-type ContactRow = Omit<ContactListItem, 'receivable' | 'payable'>;
+type ContactRow = Omit<ContactListItem, 'balances'>;
 
-function mapContact(row: ContactRow): ContactListItem {
-  return {
-    ...row,
-    receivable: Math.max(0, row.salesTotal - row.received),
-    payable: Math.max(0, row.purchasesTotal - row.paid),
-  };
+/** What was sold to, bought from and paid with each contact, by currency (no exchange rates). */
+function contactBalances(db: AppDatabase, contactId?: number): Map<number, ContactBalance[]> {
+  const only = contactId ? 'AND x = ?' : '';
+  const params = (column: string) => ({ sql: only.replace('x', column), params: contactId ? [contactId] : [] });
+  const sa = params('buyer_id');
+  const pu = params('supplier_id');
+  const ot = params('contact_id');
+  const rows = db.all<{ contactId: number; currencyId: number; kind: 'sale' | 'purchase' | 'other'; a: number; b: number }>(
+    `SELECT buyer_id AS contactId, currency_id AS currencyId, 'sale' AS kind, SUM(total) AS a, SUM(paid) AS b
+     FROM sales_v WHERE buyer_id IS NOT NULL ${sa.sql} GROUP BY buyer_id, currency_id
+     UNION ALL
+     SELECT supplier_id, currency_id, 'purchase', SUM(total), SUM(paid)
+     FROM purchases_v WHERE supplier_id IS NOT NULL ${pu.sql} GROUP BY supplier_id, currency_id
+     UNION ALL
+     SELECT contact_id, currency_id, 'other', SUM(CASE WHEN direction = 'in' THEN amount ELSE 0 END),
+       SUM(CASE WHEN direction = 'out' THEN amount ELSE 0 END)
+     FROM payments WHERE sale_id IS NULL AND purchase_id IS NULL AND contact_id IS NOT NULL ${ot.sql} GROUP BY contact_id, currency_id`,
+    [...sa.params, ...pu.params, ...ot.params],
+  );
+  const byContact = new Map<number, Map<number, ContactBalance>>();
+  for (const r of rows) {
+    let currencies = byContact.get(r.contactId);
+    if (!currencies) byContact.set(r.contactId, (currencies = new Map()));
+    let b = currencies.get(r.currencyId);
+    if (!b) {
+      currencies.set(
+        r.currencyId,
+        (b = { currencyId: r.currencyId, salesTotal: 0, received: 0, receivable: 0, purchasesTotal: 0, paid: 0, payable: 0, otherIn: 0, otherOut: 0 }),
+      );
+    }
+    if (r.kind === 'sale') {
+      b.salesTotal += r.a;
+      b.received += r.b;
+    } else if (r.kind === 'purchase') {
+      b.purchasesTotal += r.a;
+      b.paid += r.b;
+    } else {
+      b.otherIn += r.a;
+      b.otherOut += r.b;
+    }
+    b.receivable = Math.max(0, b.salesTotal - b.received);
+    b.payable = Math.max(0, b.purchasesTotal - b.paid);
+  }
+  return new Map(Array.from(byContact, ([id, currencies]) => [id, sortAmounts(db, Array.from(currencies.values()))]));
 }
 
 export function listContacts(db: AppDatabase, q: ContactQuery = {}): ContactListItem[] {
@@ -55,7 +89,10 @@ export function listContacts(db: AppDatabase, q: ContactQuery = {}): ContactList
   if (q.role === 'buyer') where.add("c.role IN ('buyer','both')");
   if (q.role === 'seller') where.add("c.role IN ('seller','both')");
   where.search(['c.name', 'c.company', 'c.job', 'c.phone', 'c.address', 'c.notes'], q.search);
-  return db.all<ContactRow>(`${CONTACT_SQL} ${where} ORDER BY c.name COLLATE NOCASE`, where.params).map(mapContact);
+  const balances = contactBalances(db);
+  return db
+    .all<ContactRow>(`${CONTACT_SQL} ${where} ORDER BY c.name COLLATE NOCASE`, where.params)
+    .map((r) => ({ ...r, balances: balances.get(r.id) ?? [] }));
 }
 
 export function contactOptions(db: AppDatabase): ContactOption[] {
@@ -64,9 +101,9 @@ export function contactOptions(db: AppDatabase): ContactOption[] {
 
 export function getContact(db: AppDatabase, id: number): ContactDetail {
   const row = requireRow(db.get<ContactRow>(`${CONTACT_SQL} WHERE c.id = ?`, [id]), msg('This contact'));
-  const base = mapContact(row);
   return {
-    ...base,
+    ...row,
+    balances: contactBalances(db, id).get(id) ?? [],
     sales: listSales(db, { contactId: id, pageSize: 1000 }).rows,
     purchases: listPurchases(db, { supplierId: id, pageSize: 1000 }).rows,
     payments: listLedger(db, { contactId: id, pageSize: 1000 }).rows,

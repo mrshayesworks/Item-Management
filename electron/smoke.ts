@@ -44,6 +44,21 @@ export async function runSmokeTest(win: BrowserWindow, outDir: string): Promise<
   await wait(2500);
   const page = await win.webContents.executeJavaScript('`${innerWidth}x${innerHeight}`');
   logs.push(`[info] window ${win.getSize().join('x')}, page ${page}`);
+  // The login screen, then log in like a user and keep the default password (the program asks about it).
+  fs.writeFileSync(path.join(outDir, '00-login.png'), (await win.webContents.capturePage()).toPNG());
+  await win.webContents.executeJavaScript(`(() => {
+    const set = (el, v) => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, v);
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+    };
+    set(document.querySelector('input[name=username]'), 'admin');
+    set(document.querySelector('input[name=password]'), 'admin123');
+    document.querySelector('form button[type=submit]').click();
+  })(); void 0;`);
+  await wait(1800);
+  fs.writeFileSync(path.join(outDir, '00-password.png'), (await win.webContents.capturePage()).toPNG());
+  await win.webContents.executeJavaScript("document.querySelector('[data-action=keep-default-password]')?.click(); void 0;");
+  await wait(800);
   const only = process.env.ITEM_MGMT_SMOKE_ONLY;
   for (const [name, route] of ROUTES) {
     if (only && !name.includes(only)) continue;

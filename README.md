@@ -11,6 +11,10 @@ big buttons, plain language, one-click install, automatic saving and daily backu
   questions or admin rights, creates desktop and Start-menu shortcuts, and opens the program.
 - **Languages:** English, Русский, Español, 中文. Each language is a plain text file on the
   computer that anyone can correct with Notepad; new languages can be added from Settings.
+- **Login:** user **admin**, password **admin123** at the first start; the program then offers to
+  change it (Settings → Login). A forgotten password is reset with `resetPassword = yes` in
+  `config.txt` (see [docs/INSTALL.md](docs/INSTALL.md#forgot-the-password)). The password is stored
+  as a salted scrypt hash.
 
 ## Documentation
 
@@ -29,10 +33,11 @@ big buttons, plain language, one-click install, automatic saving and daily backu
 | Part | What you can do |
 |---|---|
 | **Materials** (order materials) | Register materials (duplicate names are refused), record orders with quantity, price, seller, payment method, amount paid and pay-by date. Every order updates the **price history**, and prices can also be changed by hand from a date. Estimated stock, unpaid amounts, search and filters, export to Excel. |
-| **Services & sales** | Services catalogue (duplicate names refused) with two **service types**. *Normal*: each sale tracks the buyer, the materials used and their cost (taken from the price on the sale date) and the profit. *Restaurant*: sales are recorded without a buyer or per-dish materials, for example daily totals by payment method. Selling history shows the **last 1 month** by default, with search by words, dates, service, type and payment status. |
+| **Services & sales** | Services catalogue (duplicate names refused) with two **service types**. *Normal*: each sale tracks the buyer, the materials used and their cost (taken from the price on the sale date) and the profit. A sale cannot use more material than is in stock: the program offers to record the missing material (added to the last order or as a new order) together with the sale. *Restaurant*: sales are recorded without a buyer or per-dish materials, for example daily totals by payment method. Every sale has a **receipt** that can be printed or saved as **PDF** (business name, phone and address at the top; no costs or profit). Selling history shows the **last 1 month** by default, with search by words, dates, service, type and payment status. |
 | **Contacts** (user management) | Buyers and sellers with name, company, job, phone, address and notes (no email: the program is local). Every list shows a seller's company and phone number next to the name. For each contact: total sales, money received, what they owe you, orders, money paid, what you owe them, and last activity. |
 | **Transactions** | Every payment in and out (sales, material orders, other income and expenses such as rent and salaries). Totals by period, payment method, service and category; unpaid bills with one-click "Receive" / "Pay"; partial payments. |
 | **Analysis** | Profit and loss for any period (by day, week, month or year): revenue − material cost = gross profit, then other income and expenses = net profit. Per-service table with material bought, cost, margin and net profit. A **restaurant report** with food cost %, best weekdays, top ingredients and stock counts. |
+| **Currencies** | Buy and sell in several currencies (for example rubles and yen) with **no exchange rates**. Each material order, service, sale and payment keeps its own currency: an order starts in the currency the material was last bought in, a service in the currency of its materials, a sale in the currency of its service (all can be changed). Lists, totals, the home screen, transactions and every report are **split by currency** and never added together; reports switch currency with one click. |
 
 Payment methods: cash, card, bank transfer, bill / invoice, mobile payment, cheque, other.
 Each sale and order can be *paid in full*, *paid in part* or *paid later* (with a pay-by date and overdue warnings).
@@ -59,7 +64,7 @@ Normal services instead use the materials recorded on each sale, at their price 
 
 ## For the person using the program
 
-1. **First start:** choose the language, enter the business name, choose the currency and text size,
+1. **First start:** choose the language, enter the business name, choose the main currency and text size,
    and choose either *Start empty* or *Practice with sample data*. The sample data can be erased
    later in **Settings → Erase all data**.
 2. Use the **New sale** and **New material order** buttons at the top left from any screen.
@@ -68,7 +73,7 @@ Normal services instead use the materials recorded on each sale, at their price 
 **Where the data is:** `%APPDATA%\Item-Management\data\`
 - `item-management.db` — all records (a normal SQLite file)
 - `backups\` — automatic and manual backups
-- `config.txt` — settings file of this computer (language)
+- `config.txt` — settings file of this computer (language, password reset)
 - `languages\` — editable language files (see [docs/LANGUAGES.md](docs/LANGUAGES.md))
 - `logs\app.log` — program messages for support
 

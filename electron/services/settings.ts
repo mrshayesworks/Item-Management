@@ -1,12 +1,11 @@
 import type { Settings } from '../../shared/types';
 import type { AppDatabase } from '../db/database';
-import { Validator, msg, tr } from './common';
+import { Validator, msg } from './common';
 
 export const DEFAULT_SETTINGS: Settings = {
   businessName: '',
-  currencySymbol: '$',
-  currencyPosition: 'before',
-  currencyDecimals: 2,
+  businessPhone: '',
+  businessAddress: '',
   textSize: 'normal',
   onboarded: false,
 };
@@ -31,15 +30,9 @@ export function updateSettings(db: AppDatabase, patch: Partial<Settings>): Setti
   const v = new Validator();
   const clean: Partial<Settings> = {};
   if (patch.businessName !== undefined) clean.businessName = v.text('businessName', patch.businessName, { label: 'Business name', max: 80 }) ?? '';
-  if (patch.currencySymbol !== undefined) {
-    clean.currencySymbol = v.text('currencySymbol', patch.currencySymbol, { label: 'Currency symbol', max: 8 }) ?? '';
-  }
-  if (patch.currencyPosition !== undefined) {
-    clean.currencyPosition = v.oneOf('currencyPosition', patch.currencyPosition, ['before', 'after'] as const, msg('Currency position'));
-  }
-  if (patch.currencyDecimals !== undefined) {
-    if (patch.currencyDecimals !== 0 && patch.currencyDecimals !== 2) v.fail('currencyDecimals', tr('Choose 0 or 2 decimals.'));
-    else clean.currencyDecimals = patch.currencyDecimals;
+  if (patch.businessPhone !== undefined) clean.businessPhone = v.text('businessPhone', patch.businessPhone, { label: 'Phone', max: 60 }) ?? '';
+  if (patch.businessAddress !== undefined) {
+    clean.businessAddress = v.text('businessAddress', patch.businessAddress, { label: 'Address', max: 300 }) ?? '';
   }
   if (patch.textSize !== undefined) {
     clean.textSize = v.oneOf('textSize', patch.textSize, ['normal', 'large', 'xlarge'] as const, msg('Text size'));

@@ -227,12 +227,17 @@ export class LanguageManager {
       '#  You can change the values below with Notepad.',
       '#  Save the file, then close and open the program again.',
       '#',
-      '#  language : the language of the program. Write the code of a',
-      '#             file in the "languages" folder next to this file.',
-      `#             Available now: ${languages || 'en = English'}`,
+      '#  language      : the language of the program. Write the code of a',
+      '#                  file in the "languages" folder next to this file.',
+      `#                  Available now: ${languages || 'en = English'}`,
+      '#',
+      '#  resetPassword : forgot the password? Write yes, save this file and',
+      '#                  start the program: the password is admin123 again',
+      '#                  (user admin). It goes back to no by itself.',
       '# =============================================================',
       '',
       `language = ${values.language || 'en'}`,
+      `resetPassword = ${(values.resetPassword ?? '').trim().toLowerCase() === 'yes' ? 'yes' : 'no'}`,
     ]);
   }
 

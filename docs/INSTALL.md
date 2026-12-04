@@ -50,15 +50,26 @@ Good to know:
 
 ## 3. First start
 
-The first time, the program shows a welcome screen:
+**Log in.** The program always starts with a login screen. The first time, use:
+
+- user name: **admin**
+- password: **admin123** (it is also shown on the screen the first time)
+
+Then the program asks: **Change the default password?** Write your own password twice and click
+**Change password**, or click **Keep admin123** to keep it for now. The password can be changed any
+time in **Settings & backup → Login**. If you forget it, see
+[Forgot the password](#forgot-the-password).
+
+Then the program shows a welcome screen:
 
 ![First start screen](images/first-start.png)
 
 1. **Language:** click your language at the top (English, Русский, Español, 中文). The screen
    changes at once.
 2. **Business name:** it is shown at the top left of the window.
-3. **Currency:** click a symbol or type your own. Choose if the symbol is before ($100) or after
-   (100 ₽) the number, and if cents are shown.
+3. **Main currency:** click your currency (for example ₽ RUB or ¥ JPY). Choose if the symbol is
+   before ($100) or after (100 ₽) the number, and if cents are shown. Other currencies can be added
+   later in **Settings & backup → Currencies**: each order, service and sale keeps its own currency.
 4. **Text size:** choose **Large** or **Extra large** if the text is hard to read.
 5. **How do you want to start?**
    - **Start empty:** for real work.
@@ -106,7 +117,7 @@ textSize = large
 | Line | What it means | Values |
 |---|---|---|
 | `language` | Language at the first start | `en`, `ru`, `es`, `zh`, or the code of any language file |
-| `currencySymbol` | Currency shown on the first start screen | for example `$` `€` `£` `₩` `₽` `¥` `so'm` |
+| `currencySymbol` | Main currency chosen on the first start screen | for example `$` `€` `£` `₩` `₽` `¥` `so'm` |
 | `currencyPosition` | Symbol before or after the number | `before` ($100) or `after` (100 ₽) |
 | `currencyDecimals` | Show cents | `2` (show) or `0` (hide) |
 | `textSize` | Text size | `normal`, `large` or `xlarge` |
@@ -129,7 +140,7 @@ Everything is saved on the computer, in the Windows user's folder:
 |---|---|
 | Your data (one file) | `%APPDATA%\Item-Management\data\item-management.db` |
 | Automatic backups | `%APPDATA%\Item-Management\data\backups\` |
-| Settings file of this computer (language) | `%APPDATA%\Item-Management\data\config.txt` |
+| Settings file of this computer (language, password reset) | `%APPDATA%\Item-Management\data\config.txt` |
 | Language files (you can edit them) | `%APPDATA%\Item-Management\data\languages\` |
 | Error log (for support) | `%APPDATA%\Item-Management\data\logs\app.log` |
 | The program itself | `%LOCALAPPDATA%\Programs\item-management\` |
@@ -149,6 +160,8 @@ click **Open file location**.
 **Automatic backups**
 - Every day, when the program starts, a backup is made. The last 30 are kept.
 - Before a restore or "Erase all data", a safety copy is made. The last 10 are kept.
+- When a new version upgrades the data at its first start, a safety copy of the data as it was
+  is made first (the older version can still open it).
 - If the data file is damaged (for example after a power cut), the program restores the latest
   automatic backup by itself and keeps the damaged file next to it.
 
@@ -159,11 +172,29 @@ click **Open file location**.
    `Item-Management-backup-2026-11-30.db`.
 
 **Move to a new computer**
-1. Install the program on the new computer and click **Start empty**.
+1. Install the program on the new computer, log in (admin / admin123) and click **Start empty**.
 2. Open **Settings & backup → Restore from a file…** and choose the copy from the USB stick.
 3. If you made your own translations, also copy the folder
    `%APPDATA%\Item-Management\data\languages` from the old computer to the same place on the new
    computer, then click **Reload language files** in Settings.
+
+**The password** stays the one you use now when you restore a backup or erase all data: a backup
+does not bring back an old password.
+
+### Forgot the password
+
+The password can be set back to **admin123** on the computer itself. Your data is kept.
+
+1. Close the program.
+2. Open the data folder: press the **Windows key + R**, type `%APPDATA%\Item-Management\data` and
+   press **Enter** (or click **Forgot the password? → Open the data folder** on the login screen).
+3. Open `config.txt` with Notepad.
+4. On the line `resetPassword = no`, change `no` to `yes` and save the file.
+5. Start the program and log in with **admin** / **admin123**, then choose a new password.
+   The line goes back to `no` by itself.
+
+The login keeps other people from opening the program on this computer. It does not encrypt the
+data file, so keep your USB copies in a safe place too.
 
 ---
 
@@ -173,6 +204,8 @@ click **Open file location**.
 2. Double-click the new `Item-Management-Setup-<version>.exe`.
 
 Your data, your backups, your settings and your language corrections are kept.
+If the new version has to upgrade your data, it first keeps a copy of it as it was: it is in
+**Settings & backup**, in the list of backups, marked **Safety copy**.
 
 ---
 
@@ -197,5 +230,6 @@ Make a copy on a USB stick first if you may need the data again.
 | A message says the data file was damaged | The latest automatic backup was restored. Check the last records and enter again what is missing. |
 | The text is too small | **Settings & backup → Display → Text size: Large** or **Extra large**. |
 | Wrong language | **Settings & backup → Language**, click your language. |
+| Forgot the password | See [Forgot the password](#forgot-the-password): `resetPassword = yes` in `config.txt`. |
 | Strange letters or squares in a translation | The language file was not saved as UTF-8. See [LANGUAGES.md](LANGUAGES.md#10-problems-and-solutions). |
 | You need help from a technician | Send them the file `%APPDATA%\Item-Management\data\logs\app.log`. It contains program messages and error details, not your sales, prices or contacts. |

@@ -2,6 +2,7 @@ import type { Direction, Payment } from '@shared/types';
 import { createContext, useContext, useMemo, useState, type ReactNode } from 'react';
 import { PurchaseForm, type PurchaseDefaults } from '../materials/PurchaseForm';
 import { SaleForm, type SaleDefaults } from '../services/SaleForm';
+import { ReceiptDialog } from '../services/SaleReceipt';
 import { BillPaymentForm, OtherTransactionForm, type BillTarget } from '../transactions/PaymentForms';
 import { PurchaseDrawer, SaleDrawer } from './Drawers';
 
@@ -9,6 +10,8 @@ import { PurchaseDrawer, SaleDrawer } from './Drawers';
 export interface Actions {
   openSale(id: number): void;
   openPurchase(id: number): void;
+  /** The receipt of a sale, to save as PDF or print. */
+  openReceipt(saleId: number): void;
   newSale(defaults?: SaleDefaults): void;
   editSale(id: number): void;
   newPurchase(defaults?: PurchaseDefaults): void;
@@ -31,11 +34,13 @@ export function ActionsProvider({ children }: { children: ReactNode }) {
   const [modal, setModal] = useState<ModalState>(null);
   const [saleId, setSaleId] = useState<number | null>(null);
   const [purchaseId, setPurchaseId] = useState<number | null>(null);
+  const [receiptId, setReceiptId] = useState<number | null>(null);
 
   const actions = useMemo<Actions>(
     () => ({
       openSale: (id) => setSaleId(id),
       openPurchase: (id) => setPurchaseId(id),
+      openReceipt: (id) => setReceiptId(id),
       newSale: (defaults) => setModal({ kind: 'sale', defaults }),
       editSale: (id) => setModal({ kind: 'sale', saleId: id }),
       newPurchase: (defaults) => setModal({ kind: 'purchase', defaults }),
@@ -54,6 +59,7 @@ export function ActionsProvider({ children }: { children: ReactNode }) {
       {children}
       <SaleDrawer saleId={saleId} onClose={() => setSaleId(null)} />
       <PurchaseDrawer purchaseId={purchaseId} onClose={() => setPurchaseId(null)} />
+      <ReceiptDialog saleId={receiptId} onClose={() => setReceiptId(null)} />
       <SaleForm
         open={modal?.kind === 'sale'}
         onClose={close}

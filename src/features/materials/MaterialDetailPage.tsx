@@ -7,10 +7,11 @@ import { Badge, Card, DetailList, PageHeader, StatCard, Tabs, TypeBadge } from '
 import { EmptyState, ErrorState, LoadingBlock, useConfirm, useToast } from '@/components/ui/Feedback';
 import { api, errorMessage } from '@/lib/api';
 import { cn } from '@/lib/cn';
+import { useMoney } from '@/lib/currencies';
 import { useQuery } from '@/lib/hooks';
 import { useFormat, useT } from '@/lib/i18n';
-import { useMoney } from '@/lib/settings';
 import { useActions } from '../actions/ActionsProvider';
+import { Amounts, CurrencyTabs } from '../shared/currency';
 import { PurchasesTable } from '../shared/tables';
 import { MaterialForm } from './MaterialForm';
 import { PriceForm } from './StockForms';
@@ -29,20 +30,32 @@ export function MaterialDetailPage() {
   const [tab, setTab] = useState<Tab>('orders');
   const [editing, setEditing] = useState(false);
   const [pricing, setPricing] = useState(false);
+  const [chartCurrency, setChartCurrency] = useState<number | null>(null);
   const { data: m, error, reload } = useQuery(() => api('materials.get', id), [id]);
 
+  // The chart shows the prices of one currency (prices in different currencies cannot be compared without exchange
+  // rates): the currency of the current price, or the one chosen above the chart. A line needs two prices.
   const chart = useMemo(() => {
-    const asc = [...(m?.prices ?? [])].reverse();
+    const prices = m?.prices ?? [];
+    const counts = new Map<number, number>(); // the most recent currency first
+    for (const p of prices) counts.set(p.currencyId, (counts.get(p.currencyId) ?? 0) + 1);
+    const currencies = Array.from(counts.keys()).filter((id) => (counts.get(id) ?? 0) > 1);
+    const currencyId = chartCurrency !== null && currencies.includes(chartCurrency) ? chartCurrency : currencies[0] ?? null;
+    const asc = prices.filter((p) => p.currencyId === currencyId).reverse();
     return {
+      currencies,
+      currencyId,
       labels: asc.map((p) => f.date(p.effectiveDate)),
       series: [{ label: t('Price per unit'), values: asc.map((p) => p.unitCost), color: SERIES.blue, area: true }],
     };
-  }, [m?.prices, f, t]);
+  }, [m?.prices, chartCurrency, f, t]);
 
   if (error && !m) return <ErrorState error={error} onRetry={reload} />;
   if (!m) return <LoadingBlock />;
 
-  const change = m.currentPrice !== null && m.previousPrice ? (m.currentPrice - m.previousPrice) / m.previousPrice : null;
+  // A change in % only between two prices in the same currency.
+  const change =
+    m.currentPrice !== null && m.previousPrice && m.previousCurrencyId === m.currencyId ? (m.currentPrice - m.previousPrice) / m.previousPrice : null;
   const remove = async () => {
     const ok = await confirm({
       title: t('Delete "{name}"?', { name: m.name }),
@@ -114,7 +127,7 @@ export function MaterialDetailPage() {
       <div className="mb-5 grid grid-cols-2 gap-3 xl:grid-cols-4">
         <StatCard
           label={t('Current price')}
-          value={m.currentPrice !== null ? `${money(m.currentPrice)} / ${m.unit}` : '—'}
+          value={m.currentPrice !== null ? `${money(m.currentPrice, m.currencyId)} / ${m.unit}` : '—'}
           sub={priceSub}
           icon={Tag}
         />
@@ -131,12 +144,18 @@ export function MaterialDetailPage() {
         />
         <StatCard
           label={t('Bought in total')}
-          value={money(m.purchasesTotal)}
+          value={<Amounts amounts={m.purchasesTotal} empty={money(0, m.currencyId)} />}
           sub={`${t('Orders: {count}', { count: m.ordersCount })} · ${f.qty(m.purchasedQty)} ${m.unit}`}
           icon={ShoppingCart}
           tone="violet"
         />
-        <StatCard label={t('Still to pay')} value={money(m.unpaidTotal)} sub={t('to sellers')} icon={Wallet} tone={m.unpaidTotal ? 'red' : 'slate'} />
+        <StatCard
+          label={t('Still to pay')}
+          value={<Amounts amounts={m.unpaidTotal} empty={money(0, m.currencyId)} />}
+          sub={t('to sellers')}
+          icon={Wallet}
+          tone={m.unpaidTotal.length ? 'red' : 'slate'}
+        />
       </div>
 
       <Card className="mb-5">
@@ -203,16 +222,17 @@ export function MaterialDetailPage() {
 
       {tab === 'prices' && (
         <div className="space-y-5">
-          {m.prices.length > 1 && (
+          {chart.currencies.length > 0 && (
             <ChartCard
               title={t('Price per {unit} over time', { unit: m.unit })}
               subtitle={t('Every order and every manual change is a point.')}
               type="line"
               labels={chart.labels}
               series={chart.series}
-              format={money}
+              format={(cents) => money(cents, chart.currencyId)}
               height={230}
               firstColumn={t('Date')}
+              extraActions={<CurrencyTabs value={chart.currencyId ?? 0} onChange={setChartCurrency} currencies={chart.currencies} />}
             />
           )}
           <Card
@@ -241,11 +261,12 @@ export function MaterialDetailPage() {
                 <tbody>
                   {m.prices.map((p, i) => {
                     const prev = m.prices[i + 1];
-                    const diff = prev && prev.unitCost ? (p.unitCost - prev.unitCost) / prev.unitCost : null;
+                    // No change in % from a price in another currency.
+                    const diff = prev && prev.unitCost && prev.currencyId === p.currencyId ? (p.unitCost - prev.unitCost) / prev.unitCost : null;
                     return (
                       <tr key={p.id}>
                         <td className="whitespace-nowrap">{f.date(p.effectiveDate)}</td>
-                        <td className="num font-medium">{money(p.unitCost)}</td>
+                        <td className="num font-medium">{money(p.unitCost, p.currencyId)}</td>
                         <td className={cn('num', diff === null || diff === 0 ? 'text-slate-400' : diff > 0 ? 'text-rose-600' : 'text-emerald-600')}>
                           {diff === null ? '—' : diff === 0 ? f.pct(0, 0) : `${diff > 0 ? '+' : '−'}${f.pct(Math.abs(diff))}`}
                         </td>
@@ -308,8 +329,8 @@ export function MaterialDetailPage() {
                     <td className="num">
                       {f.qty(u.quantity)} {m.unit}
                     </td>
-                    <td className="num">{money(u.unitCost)}</td>
-                    <td className="num font-medium">{money(u.totalCost)}</td>
+                    <td className="num">{money(u.unitCost, u.currencyId)}</td>
+                    <td className="num font-medium">{money(u.totalCost, u.currencyId)}</td>
                   </tr>
                 ))}
               </tbody>

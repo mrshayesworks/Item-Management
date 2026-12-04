@@ -1,5 +1,3 @@
-import { CURRENCY_SUGGESTIONS } from '@shared/constants';
-import { formatMoney } from '@shared/money';
 import type { Settings } from '@shared/types';
 import {
   AlertTriangle,
@@ -9,6 +7,8 @@ import {
   FolderOpen,
   HardDriveDownload,
   Info,
+  KeyRound,
+  LogOut,
   Save,
   Settings as SettingsIcon,
   ShieldCheck,
@@ -19,15 +19,18 @@ import {
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Button } from '@/components/ui/Button';
-import { Badge, Card, PageHeader } from '@/components/ui/Display';
+import { Badge, Card, Hint, PageHeader } from '@/components/ui/Display';
 import { LoadingBlock, useConfirm, useToast } from '@/components/ui/Feedback';
-import { Field, Input, SegmentedControl } from '@/components/ui/Form';
+import { Field, Input, SegmentedControl, Textarea } from '@/components/ui/Form';
 import { CancelButton, Modal } from '@/components/ui/Overlay';
 import { api, errorMessage } from '@/lib/api';
 import { cn } from '@/lib/cn';
+import { useAuth } from '@/lib/auth';
 import { useQuery } from '@/lib/hooks';
 import { useFormat, useI18n } from '@/lib/i18n';
 import { useSettings } from '@/lib/settings';
+import { ChangePasswordDialog } from '../auth/PasswordDialogs';
+import { CurrenciesCard } from './CurrenciesCard';
 import { LanguageCard } from './LanguageCard';
 
 function formatSize(bytes: number): string {
@@ -38,7 +41,7 @@ function formatSize(bytes: number): string {
 
 export function SettingsPage() {
   const { settings, update, reload: reloadSettings } = useSettings();
-  const { t, locale } = useI18n();
+  const { t } = useI18n();
   const f = useFormat();
   const toast = useToast();
   const confirm = useConfirm();
@@ -46,22 +49,22 @@ export function SettingsPage() {
   const { data: backups } = useQuery(() => api('backup.list'), []);
   const [biz, setBiz] = useState({
     businessName: settings.businessName,
-    currencySymbol: settings.currencySymbol,
-    currencyPosition: settings.currencyPosition,
-    currencyDecimals: settings.currencyDecimals,
+    businessPhone: settings.businessPhone,
+    businessAddress: settings.businessAddress,
   });
   const [savingBiz, setSavingBiz] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const [eraseOpen, setEraseOpen] = useState(false);
+  const [passwordOpen, setPasswordOpen] = useState(false);
+  const { status, logout } = useAuth();
 
   useEffect(() => {
     setBiz({
       businessName: settings.businessName,
-      currencySymbol: settings.currencySymbol,
-      currencyPosition: settings.currencyPosition,
-      currencyDecimals: settings.currencyDecimals,
+      businessPhone: settings.businessPhone,
+      businessAddress: settings.businessAddress,
     });
-  }, [settings.businessName, settings.currencySymbol, settings.currencyPosition, settings.currencyDecimals]);
+  }, [settings.businessName, settings.businessPhone, settings.businessAddress]);
 
   const saveBiz = async () => {
     setSavingBiz(true);
@@ -118,63 +121,60 @@ export function SettingsPage() {
       <div className="grid grid-cols-1 gap-5 xl:grid-cols-2">
         <LanguageCard />
 
+        <div className="space-y-5">
         <Card title={t('Business')} icon={Building2}>
           <div className="space-y-4">
             <Field label={t('Business name')} hint={t('Shown at the top left of the window')}>
               <Input value={biz.businessName} onChange={(e) => setBiz((b) => ({ ...b, businessName: e.target.value }))} placeholder={t('My business')} />
             </Field>
-            <Field label={t('Currency symbol')}>
-              <div className="flex flex-wrap items-center gap-2">
-                <Input className="w-28" value={biz.currencySymbol} onChange={(e) => setBiz((b) => ({ ...b, currencySymbol: e.target.value }))} />
-                {CURRENCY_SUGGESTIONS.slice(0, 10).map((c) => (
-                  <button
-                    key={c}
-                    type="button"
-                    onClick={() => setBiz((b) => ({ ...b, currencySymbol: c }))}
-                    className={cn(
-                      'h-9 min-w-[2.5rem] rounded-lg border px-2 text-sm font-medium transition',
-                      biz.currencySymbol === c ? 'border-brand-500 bg-brand-50 text-brand-700' : 'border-slate-200 text-slate-600 hover:bg-slate-50',
-                    )}
-                  >
-                    {c}
-                  </button>
-                ))}
-              </div>
+            <Field label={t('Phone')} hint={t('Optional')}>
+              <Input
+                value={biz.businessPhone}
+                maxLength={60}
+                onChange={(e) => setBiz((b) => ({ ...b, businessPhone: e.target.value }))}
+              />
             </Field>
-            <div className="grid grid-cols-2 gap-4">
-              <Field label={t('Symbol position')}>
-                <SegmentedControl
-                  value={biz.currencyPosition}
-                  onChange={(currencyPosition) => setBiz((b) => ({ ...b, currencyPosition }))}
-                  options={[
-                    { value: 'before', label: `${biz.currencySymbol}100` },
-                    { value: 'after', label: `100 ${biz.currencySymbol}` },
-                  ]}
-                />
-              </Field>
-              <Field label={t('Cents')}>
-                <SegmentedControl
-                  value={String(biz.currencyDecimals)}
-                  onChange={(v) => setBiz((b) => ({ ...b, currencyDecimals: Number(v) }))}
-                  options={[
-                    { value: '2', label: t('Show') },
-                    { value: '0', label: t('Hide') },
-                  ]}
-                />
-              </Field>
-            </div>
+            <Field label={t('Address')} hint={t('Optional')}>
+              <Textarea
+                rows={2}
+                value={biz.businessAddress}
+                maxLength={300}
+                onChange={(e) => setBiz((b) => ({ ...b, businessAddress: e.target.value }))}
+              />
+            </Field>
             <div className="flex items-center justify-between rounded-xl bg-slate-50 px-4 py-3 text-sm text-slate-600">
-              <span>
-                {t('Example')}: <b className="text-slate-900">{formatMoney(123450, biz, locale)}</b>
-              </span>
+              <span>{t('The name, phone and address are printed at the top of sale receipts.')}</span>
               <Button variant="primary" icon={Save} loading={savingBiz} onClick={() => void saveBiz()}>
                 {t('Save')}
               </Button>
             </div>
           </div>
         </Card>
+        <CurrenciesCard />
+        </div>
 
         <div className="space-y-5">
+          <Card title={t('Login')} icon={KeyRound}>
+            <div className="space-y-4">
+              <dl className="grid grid-cols-2 gap-x-4 gap-y-2 text-sm">
+                <dt className="text-slate-500">{t('User name')}</dt>
+                <dd className="font-medium text-slate-800">{status?.username}</dd>
+              </dl>
+              {status?.defaultPassword && (
+                <Hint tone="warn" icon={AlertTriangle}>
+                  {t('You still use the default password admin123. Anyone who knows it can open your data.')}
+                </Hint>
+              )}
+              <div className="flex flex-wrap gap-2">
+                <Button icon={KeyRound} onClick={() => setPasswordOpen(true)}>
+                  {t('Change password')}
+                </Button>
+                <Button variant="ghost" icon={LogOut} onClick={() => void logout()}>
+                  {t('Log out')}
+                </Button>
+              </div>
+            </div>
+          </Card>
           <Card title={t('Display')} icon={Type}>
             <Field label={t('Text size')} hint={t('Makes all text and buttons bigger and easier to read.')}>
               <SegmentedControl
@@ -326,6 +326,7 @@ export function SettingsPage() {
         </Card>
       </div>
       <EraseDialog open={eraseOpen} onClose={() => setEraseOpen(false)} />
+      <ChangePasswordDialog open={passwordOpen} onClose={() => setPasswordOpen(false)} />
     </>
   );
 }

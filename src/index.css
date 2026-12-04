@@ -195,3 +195,19 @@
     background: #ffffff !important;
   }
 }
+
+/* A sale receipt prints alone: while it prints, <html> has the class "printing" (features/services/SaleReceipt). */
+#print-root {
+  display: none;
+}
+@media print {
+  html.printing {
+    font-size: 15px !important;
+  }
+  html.printing body > *:not(#print-root) {
+    display: none !important;
+  }
+  html.printing #print-root {
+    display: block !important;
+  }
+}

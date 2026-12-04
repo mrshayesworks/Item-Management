@@ -4,6 +4,9 @@
 import type {
   AnalysisOverview,
   AppInfo,
+  AuthStatus,
+  ChangePasswordInput,
+  LoginInput,
   BackupInfo,
   CashflowSummary,
   ConfigDefaults,
@@ -15,6 +18,8 @@ import type {
   ContactOption,
   ContactQuery,
   CsvExportInput,
+  Currency,
+  CurrencyInput,
   DashboardSummary,
   LedgerList,
   LedgerQuery,
@@ -29,6 +34,7 @@ import type {
   Payment,
   PaymentInput,
   PeriodQuery,
+  PriceAt,
   PriceInput,
   Purchase,
   PurchaseDetail,
@@ -57,7 +63,23 @@ import type {
 
 export interface ApiMethods {
   'app.info'(): AppInfo;
+
+  // Login. Every other operation needs a logged-in user, except those of the login screen
+  // (app.info, settings.get, i18n.get, i18n.setLanguage, data.openFolder).
+  'auth.status'(): AuthStatus;
+  'auth.login'(input: LoginInput): AuthStatus;
+  'auth.logout'(): AuthStatus;
+  'auth.changePassword'(input: ChangePasswordInput): AuthStatus;
+  /** Keep the default password: the program stops asking to change it. */
+  'auth.keepDefault'(): AuthStatus;
+
   'settings.get'(): Settings;
+
+  // The currencies of orders, services, sales and payments (no exchange rates: each amount keeps its currency).
+  'currencies.list'(): Currency[];
+  'currencies.create'(input: CurrencyInput): Currency;
+  'currencies.update'(args: { id: number; input: CurrencyInput }): Currency;
+  'currencies.delete'(id: number): void;
   'settings.update'(patch: Partial<Settings>): Settings;
   'dashboard.summary'(): DashboardSummary;
 
@@ -76,8 +98,8 @@ export interface ApiMethods {
   'materials.create'(input: MaterialCreateInput): Material;
   'materials.update'(args: { id: number; input: MaterialInput }): Material;
   'materials.delete'(id: number): void;
-  'materials.priceAt'(args: { materialId: number; date: string }): number | null;
-  'materials.pricesAt'(args: { materialIds: number[]; date: string }): Record<number, number | null>;
+  'materials.priceAt'(args: { materialId: number; date: string }): PriceAt | null;
+  'materials.pricesAt'(args: { materialIds: number[]; date: string }): Record<number, PriceAt | null>;
   'materials.addPrice'(input: PriceInput): void;
   'materials.deletePrice'(id: number): void;
 
@@ -85,7 +107,8 @@ export interface ApiMethods {
   'purchases.get'(id: number): PurchaseDetail;
   'purchases.create'(input: PurchaseInput): Purchase;
   'purchases.update'(args: { id: number; input: PurchaseInput }): Purchase;
-  'purchases.delete'(id: number): void;
+  /** With force, also when the stock would go below zero (the user confirmed). */
+  'purchases.delete'(arg: number | { id: number; force?: boolean }): void;
 
   'services.list'(query: ServiceQuery): ServiceListItem[];
   'services.options'(): ServiceOption[];
@@ -137,13 +160,31 @@ export interface ApiMethods {
   'i18n.openConfig'(): void;
   'config.defaults'(): ConfigDefaults;
   'help.savePdf'(): { path: string } | null;
+  /** Saves what the window prints (for example a sale receipt) as a PDF file; `name` is the suggested file name. */
+  'print.savePdf'(args: { name: string }): { path: string } | null;
+  /** Opens a PDF file saved by print.savePdf. */
+  'print.openFile'(path: string): void;
 }
 
 export type ApiMethod = keyof ApiMethods;
 export type ApiArgs<M extends ApiMethod> = Parameters<ApiMethods[M]>;
 export type ApiResult<M extends ApiMethod> = ReturnType<ApiMethods[M]>;
 
-export type ErrorCode = 'VALIDATION' | 'DUPLICATE' | 'POSSIBLE_DUPLICATE' | 'NOT_FOUND' | 'CONFLICT' | 'INTERNAL';
+/**
+ * NOT_LOGGED_IN: the window is not logged in (any more); the UI shows the login screen.
+ * CONFIRM: the change is possible, but the user must confirm it first (the call is repeated with force).
+ * NOT_ENOUGH_STOCK: a sale needs more material than the stock (like VALIDATION, with field errors).
+ */
+export type ErrorCode =
+  | 'NOT_LOGGED_IN'
+  | 'VALIDATION'
+  | 'DUPLICATE'
+  | 'POSSIBLE_DUPLICATE'
+  | 'CONFIRM'
+  | 'NOT_ENOUGH_STOCK'
+  | 'NOT_FOUND'
+  | 'CONFLICT'
+  | 'INTERNAL';
 
 export interface ApiErrorPayload {
   code: ErrorCode;

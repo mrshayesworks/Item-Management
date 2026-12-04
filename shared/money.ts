@@ -13,6 +13,30 @@ export const DEFAULT_MONEY_FORMAT: MoneyFormat = {
   currencyDecimals: 2,
 };
 
+/** The display settings of a currency (see the currencies table). */
+export interface CurrencyLike {
+  symbol: string;
+  position: 'before' | 'after';
+  decimals: number;
+}
+
+export function currencyFormat(c: CurrencyLike): MoneyFormat {
+  return { currencySymbol: c.symbol, currencyPosition: c.position, currencyDecimals: c.decimals === 0 ? 0 : 2 };
+}
+
+/**
+ * Adds amounts currency by currency (amounts in different currencies are never added together).
+ * Keeps the order in which the currencies first appear; amounts of 0 are dropped unless keepZero.
+ */
+export function sumByCurrency(
+  items: { currencyId: number; amount: number }[],
+  keepZero = false,
+): { currencyId: number; amount: number }[] {
+  const totals = new Map<number, number>();
+  for (const item of items) totals.set(item.currencyId, (totals.get(item.currencyId) ?? 0) + item.amount);
+  return Array.from(totals, ([currencyId, amount]) => ({ currencyId, amount })).filter((a) => keepZero || a.amount !== 0);
+}
+
 /** quantity × unit price (in cents) rounded to whole cents. */
 export function lineTotal(quantity: number, unitCents: number): number {
   return Math.round(roundQty(quantity) * unitCents);

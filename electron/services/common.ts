@@ -1,10 +1,10 @@
 import type { ErrorCode } from '../../shared/api';
 import { isValidDate, todayLocal } from '../../shared/dates';
 import { msg } from '../../shared/i18n';
-import { DEFAULT_MONEY_FORMAT, formatMoney, roundQty, type MoneyFormat } from '../../shared/money';
+import { roundQty } from '../../shared/money';
 import type { PageQuery, PaymentStatus, StatusFilter } from '../../shared/types';
 import type { AppDatabase, SqlParam } from '../db/database';
-import { currentLocale, tr } from '../translate';
+import { tr } from '../translate';
 
 export { msg, tr };
 
@@ -48,28 +48,6 @@ export function today(): string {
   return todayLocal();
 }
 
-
-export function moneyFormat(db: AppDatabase): MoneyFormat {
-  const rows = db.all<{ key: string; value: string }>(
-    "SELECT key, value FROM settings WHERE key IN ('currencySymbol','currencyPosition','currencyDecimals')",
-  );
-  const fmt: MoneyFormat = { ...DEFAULT_MONEY_FORMAT };
-  for (const r of rows) {
-    try {
-      const v = JSON.parse(r.value);
-      if (r.key === 'currencySymbol' && typeof v === 'string') fmt.currencySymbol = v;
-      if (r.key === 'currencyPosition' && (v === 'before' || v === 'after')) fmt.currencyPosition = v;
-      if (r.key === 'currencyDecimals' && (v === 0 || v === 2)) fmt.currencyDecimals = v;
-    } catch {
-      /* ignore bad values */
-    }
-  }
-  return fmt;
-}
-
-export function money(db: AppDatabase, cents: number): string {
-  return formatMoney(cents, moneyFormat(db), currentLocale());
-}
 
 // ---------------------------------------------------------------- searching
 
@@ -262,7 +240,7 @@ export class Validator {
     db: AppDatabase,
     field: string,
     value: unknown,
-    table: 'contacts' | 'materials' | 'services' | 'sales' | 'purchases',
+    table: 'contacts' | 'materials' | 'services' | 'sales' | 'purchases' | 'currencies',
     opts: { label: string; required?: boolean },
   ): number | null {
     if (value === undefined || value === null || value === '' || value === 0) {

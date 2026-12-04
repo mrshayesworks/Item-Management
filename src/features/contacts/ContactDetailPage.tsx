@@ -1,3 +1,4 @@
+import type { ContactBalance, CurrencyAmount } from '@shared/types';
 import { ArrowLeft, Building2, HandCoins, MapPin, Pencil, Phone, Plus, ReceiptText, ShoppingCart, Trash2, Wallet } from 'lucide-react';
 import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
@@ -5,13 +6,14 @@ import { Button } from '@/components/ui/Button';
 import { Card, PageHeader, StatCard, Tabs } from '@/components/ui/Display';
 import { EmptyState, ErrorState, LoadingBlock, useConfirm, useToast } from '@/components/ui/Feedback';
 import { api, errorMessage } from '@/lib/api';
+import { useMoney } from '@/lib/currencies';
 import { useQuery } from '@/lib/hooks';
 import { useFormat, useT } from '@/lib/i18n';
-import { useMoney } from '@/lib/settings';
 import { useActions } from '../actions/ActionsProvider';
+import { Amounts } from '../shared/currency';
 import { LedgerTable, PurchasesTable, SalesTable } from '../shared/tables';
 import { ContactForm } from './ContactForm';
-import { RoleBadge } from './ContactsPage';
+import { RoleBadge, balanceAmounts } from './ContactsPage';
 
 type Tab = 'sales' | 'orders' | 'payments';
 
@@ -34,6 +36,18 @@ export function ContactDetailPage() {
   const isSeller = c.role !== 'buyer';
   const isBuyer = c.role !== 'seller';
   const current: Tab = tab ?? (c.salesCount || !c.purchasesCount ? 'sales' : 'orders');
+
+  // Every figure by currency: amounts in different currencies are never added together.
+  const amounts = (pick: (b: ContactBalance) => number) => balanceAmounts(c.balances, pick);
+  const inText = (list: CurrencyAmount[]) => list.map((a) => money(a.amount, a.currencyId)).join(', ');
+  const sold = amounts((b) => b.salesTotal);
+  const received = amounts((b) => b.received + b.otherIn);
+  const otherIn = amounts((b) => b.otherIn);
+  const owesYou = amounts((b) => b.receivable);
+  const bought = amounts((b) => b.purchasesTotal);
+  const paid = amounts((b) => b.paid + b.otherOut);
+  const otherOut = amounts((b) => b.otherOut);
+  const youOwe = amounts((b) => b.payable);
 
   const remove = async () => {
     const ok = await confirm({ title: t('Delete "{name}"?', { name: c.name }), message: t('This contact will be removed.'), confirmText: t('Delete contact') });
@@ -109,24 +123,30 @@ export function ContactDetailPage() {
           </p>
         </Card>
         <div className="grid grid-cols-2 content-start gap-3 lg:grid-cols-3">
-          <StatCard label={t('Sales to them')} value={money(c.salesTotal)} sub={t('Sales: {count}', { count: c.salesCount })} icon={ReceiptText} />
+          <StatCard label={t('Sales to them')} value={<Amounts amounts={sold} />} sub={t('Sales: {count}', { count: c.salesCount })} icon={ReceiptText} />
           <StatCard
             label={t('Received from them')}
-            value={money(c.received + c.otherIn)}
-            sub={c.otherIn ? t('incl. {amount} other income', { amount: money(c.otherIn) }) : t('for sales')}
+            value={<Amounts amounts={received} />}
+            sub={otherIn.length ? t('incl. {amount} other income', { amount: inText(otherIn) }) : t('for sales')}
             icon={HandCoins}
             tone="green"
           />
-          <StatCard label={t('They owe you')} value={money(c.receivable)} icon={HandCoins} tone={c.receivable ? 'amber' : 'slate'} />
-          <StatCard label={t('Orders from them')} value={money(c.purchasesTotal)} sub={t('Orders: {count}', { count: c.purchasesCount })} icon={ShoppingCart} tone="violet" />
+          <StatCard label={t('They owe you')} value={<Amounts amounts={owesYou} />} icon={HandCoins} tone={owesYou.length ? 'amber' : 'slate'} />
+          <StatCard
+            label={t('Orders from them')}
+            value={<Amounts amounts={bought} />}
+            sub={t('Orders: {count}', { count: c.purchasesCount })}
+            icon={ShoppingCart}
+            tone="violet"
+          />
           <StatCard
             label={t('Paid to them')}
-            value={money(c.paid + c.otherOut)}
-            sub={c.otherOut ? t('incl. {amount} other payments', { amount: money(c.otherOut) }) : t('for orders')}
+            value={<Amounts amounts={paid} />}
+            sub={otherOut.length ? t('incl. {amount} other payments', { amount: inText(otherOut) }) : t('for orders')}
             icon={Wallet}
             tone="sky"
           />
-          <StatCard label={t('You owe them')} value={money(c.payable)} icon={Wallet} tone={c.payable ? 'red' : 'slate'} />
+          <StatCard label={t('You owe them')} value={<Amounts amounts={youOwe} />} icon={Wallet} tone={youOwe.length ? 'red' : 'slate'} />
         </div>
       </div>
 

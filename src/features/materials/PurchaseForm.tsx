@@ -1,16 +1,17 @@
 import { todayLocal } from '@shared/dates';
 import { centsToInput, lineTotal, parseMoney, parseQty } from '@shared/money';
-import type { PurchaseDetail } from '@shared/types';
+import type { MaterialOption, PurchaseDetail } from '@shared/types';
 import { ChevronDown, ChevronUp, Info, PackagePlus, PencilLine, TrendingDown, TrendingUp } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Button } from '@/components/ui/Button';
 import { Hint } from '@/components/ui/Display';
 import { LoadingBlock } from '@/components/ui/Feedback';
-import { Field, Input, MoneyInput, QtyInput, Select, Textarea } from '@/components/ui/Form';
+import { Field, Input, QtyInput, Select, Textarea } from '@/components/ui/Form';
 import { CancelButton, Modal } from '@/components/ui/Overlay';
 import { api } from '@/lib/api';
+import { useCurrencies, useMoney } from '@/lib/currencies';
 import { useFormat, useT } from '@/lib/i18n';
-import { useMoney } from '@/lib/settings';
+import { MoneyCurrencyInput } from '../shared/currency';
 import { FormError, PaymentFields, amountPaidNow, initialPayment, useSubmit, type PaymentState } from '../shared/forms';
 import { ContactPicker, useMaterialOptions, useServiceOptions } from '../shared/pickers';
 import { MaterialPicker } from './MaterialPicker';
@@ -27,18 +28,21 @@ interface State {
   orderDate: string;
   quantity: string;
   unitCost: string;
+  /** The currency of the order: its price, total and payments. */
+  currencyId: number;
   pay: PaymentState;
   reference: string;
   notes: string;
 }
 
-const blank = (d?: PurchaseDefaults): State => ({
+const blank = (currencyId: number, d?: PurchaseDefaults): State => ({
   materialId: d?.materialId ?? null,
   supplierId: d?.supplierId ?? null,
   serviceId: null,
   orderDate: todayLocal(),
   quantity: '',
   unitCost: '',
+  currencyId,
   pay: initialPayment(),
   reference: '',
   notes: '',
@@ -56,9 +60,10 @@ export function PurchaseForm({
   defaults?: PurchaseDefaults;
 }) {
   const money = useMoney();
+  const { defaultId } = useCurrencies();
   const t = useT();
   const f = useFormat();
-  const [form, setForm] = useState<State>(blank());
+  const [form, setForm] = useState<State>(() => blank(defaultId));
   const [loaded, setLoaded] = useState<PurchaseDetail | null>(null);
   const [loading, setLoading] = useState(false);
   const [showMore, setShowMore] = useState(false);
@@ -83,6 +88,7 @@ export function PurchaseForm({
             orderDate: p.orderDate,
             quantity: String(p.quantity),
             unitCost: centsToInput(p.unitCost, 2),
+            currencyId: p.currencyId,
             pay: { ...initialPayment(p.paymentMethod), mode: 'full' },
             reference: p.reference ?? '',
             notes: p.notes ?? '',
@@ -94,7 +100,7 @@ export function PurchaseForm({
         })
         .finally(() => setLoading(false));
     } else {
-      const st = blank(defaults);
+      const st = blank(defaultId, defaults);
       setLoaded(null);
       setForm(st);
       initial.current = st;
@@ -103,6 +109,12 @@ export function PurchaseForm({
   }, [open, purchaseId]);
 
   const material = useMemo(() => materials?.find((m) => m.id === form.materialId) ?? null, [materials, form.materialId]);
+
+  // The price of a new order starts at the material's current price, in the currency of that price.
+  const lastPriceFields = (m: MaterialOption): Partial<State> =>
+    m.currentPrice !== null
+      ? { unitCost: centsToInput(m.currentPrice, 2), currencyId: m.currencyId ?? defaultId }
+      : {};
 
   // A new order with a material chosen in advance: fill in its usual seller, service and price.
   const appliedDefault = useRef(false);
@@ -118,12 +130,13 @@ export function PurchaseForm({
           ...f,
           supplierId: f.supplierId ?? material.defaultSupplierId,
           serviceId: material.defaultServiceId,
-          unitCost: material.currentPrice !== null ? centsToInput(material.currentPrice, 2) : f.unitCost,
+          ...lastPriceFields(material),
         };
         initial.current = next; // filled in automatically: not a change by the user
         return next;
       });
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, isEdit, material, defaults]);
 
   const set = (patch: Partial<State>) => setForm((f) => ({ ...f, ...patch }));
@@ -136,7 +149,7 @@ export function PurchaseForm({
         ? {
             supplierId: m.defaultSupplierId ?? f.supplierId,
             serviceId: m.defaultServiceId,
-            unitCost: m.currentPrice !== null ? centsToInput(m.currentPrice, 2) : f.unitCost,
+            ...lastPriceFields(m),
           }
         : {}),
     }));
@@ -145,7 +158,8 @@ export function PurchaseForm({
   const qty = parseQty(form.quantity);
   const cost = parseMoney(form.unitCost);
   const total = qty !== null && cost !== null ? lineTotal(qty, cost) : 0;
-  const lastPrice = isEdit ? null : material?.currentPrice ?? null;
+  // Compared with the last price only when both are in the same currency (no exchange rates).
+  const lastPrice = isEdit || material?.currencyId !== form.currencyId ? null : material?.currentPrice ?? null;
   const change = lastPrice && cost !== null && cost !== lastPrice ? (cost - lastPrice) / lastPrice : null;
   const dirty = JSON.stringify(form) !== JSON.stringify(initial.current);
   const payLater = !isEdit && form.pay.mode !== 'full';
@@ -158,6 +172,7 @@ export function PurchaseForm({
       orderDate: form.orderDate,
       quantity: qty ?? (undefined as unknown as number),
       unitCost: cost ?? (undefined as unknown as number),
+      currencyId: form.currencyId,
       paymentMethod: form.pay.method,
       amountPaid: isEdit ? undefined : amountPaidNow(form.pay, total),
       dueDate: isEdit ? loaded?.dueDate ?? null : form.pay.mode === 'full' ? null : form.pay.dueDate || null,
@@ -185,7 +200,7 @@ export function PurchaseForm({
         <>
           <FormError message={formError} />
           <div className="mr-2 text-right text-sm text-slate-500">
-            {t('Total')} <span className="ml-1 text-lg font-semibold text-slate-900">{money(total)}</span>
+            {t('Total')} <span className="ml-1 text-lg font-semibold text-slate-900">{money(total, form.currencyId)}</span>
           </div>
           <CancelButton />
           <Button variant="primary" loading={saving} disabled={loading} onClick={() => void save()}>
@@ -212,22 +227,34 @@ export function PurchaseForm({
               <Input type="date" value={form.orderDate} onChange={(e) => set({ orderDate: e.target.value })} invalid={!!errors.orderDate} />
             </Field>
           </div>
-          <div className="grid grid-cols-3 gap-4">
+          <div className="grid grid-cols-4 gap-4">
             <Field label={t('Quantity')} required error={errors.quantity}>
               <QtyInput value={form.quantity} onChange={(quantity) => set({ quantity })} unit={material?.unit} invalid={!!errors.quantity} />
             </Field>
-            <Field label={t('Price per {unit}', { unit: material?.unit ?? t('unit') })} required error={errors.unitCost}>
-              <MoneyInput value={form.unitCost} onChange={(unitCost) => set({ unitCost })} invalid={!!errors.unitCost} />
+            {/* The price and its currency, which is also the currency of the total and of the payments. */}
+            <Field
+              label={t('Price per {unit}', { unit: material?.unit ?? t('unit') })}
+              required
+              error={errors.unitCost ?? errors.currencyId}
+              className="col-span-2"
+            >
+              <MoneyCurrencyInput
+                value={form.unitCost}
+                onChange={(unitCost) => set({ unitCost })}
+                currencyId={form.currencyId}
+                onCurrencyChange={(currencyId) => set({ currencyId })}
+                invalid={!!errors.unitCost}
+              />
             </Field>
             <Field label={t('Order total')}>
-              <div className="flex h-10 items-center rounded-xl bg-brand-50 px-3 text-lg font-semibold text-brand-900">{money(total)}</div>
+              <div className="flex h-10 items-center rounded-xl bg-brand-50 px-3 text-lg font-semibold text-brand-900">{money(total, form.currencyId)}</div>
             </Field>
           </div>
           {change !== null && lastPrice !== null && (
             <Hint icon={change > 0 ? TrendingUp : TrendingDown} tone={change > 0.1 ? 'warn' : 'info'}>
               {change > 0
-                ? t('The price is higher than the last price ({price}) by {change}.', { price: money(lastPrice), change: f.pct(Math.abs(change)) })
-                : t('The price is lower than the last price ({price}) by {change}.', { price: money(lastPrice), change: f.pct(Math.abs(change)) })}{' '}
+                ? t('The price is higher than the last price ({price}) by {change}.', { price: money(lastPrice, form.currencyId), change: f.pct(Math.abs(change)) })
+                : t('The price is lower than the last price ({price}) by {change}.', { price: money(lastPrice, form.currencyId), change: f.pct(Math.abs(change)) })}{' '}
               {t('The price history of this material will follow the new price from {date}.', { date: f.date(form.orderDate) })}
             </Hint>
           )}
@@ -259,12 +286,17 @@ export function PurchaseForm({
                 total={total}
                 direction="out"
                 errors={{ method: errors.paymentMethod, amount: errors.amountPaid, dueDate: errors.dueDate }}
+                currencyId={form.currencyId}
               />
             </div>
           )}
           {isEdit && loaded && (
             <Hint icon={Info}>
-              {t('Paid so far: {paid} of {total}. Payments are added or removed in the order details.', { paid: money(loaded.paid), total: money(loaded.total) })}
+              {/* In the currency of the order: its payments follow it when it is changed. */}
+              {t('Paid so far: {paid} of {total}. Payments are added or removed in the order details.', {
+                paid: money(loaded.paid, form.currencyId),
+                total: money(loaded.total, form.currencyId),
+              })}
             </Hint>
           )}
 

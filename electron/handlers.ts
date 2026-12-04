@@ -2,9 +2,11 @@ import type { ApiMethods } from '../shared/api';
 import type { AppInfo, BackupInfo, ConfigDefaults, CsvExportInput, I18nPayload } from '../shared/types';
 import type { AppDatabase } from './db/database';
 import { analysisOverview, restaurantAnalysis } from './services/analysis';
+import { authStatus, changePassword, keepDefaultPassword, login, sessionUser, type Session } from './services/auth';
 import { AppError } from './services/common';
 import { tr } from './translate';
 import { contactOptions, createContact, deleteContact, getContact, listContacts, updateContact } from './services/contacts';
+import { createCurrency, deleteCurrency, listCurrencies, updateCurrency } from './services/currencies';
 import { dashboardSummary } from './services/dashboard';
 import { isDatabaseEmpty, seedDemoData } from './services/demo';
 import {
@@ -56,6 +58,8 @@ export interface HandlerContext {
   openConfig(): void;
   configDefaults(): ConfigDefaults;
   saveHelpPdf(): Promise<{ path: string } | null>;
+  savePrintPdf(name: string): Promise<{ path: string } | null>;
+  openPrintedFile(path: string): void;
 }
 
 export type Handlers = {
@@ -79,12 +83,60 @@ function opt<T>(value: unknown): T {
   return (value && typeof value === 'object' && !Array.isArray(value) ? value : {}) as T;
 }
 
+/** What the login screen may ask before anybody is logged in. */
+// (data.openFolder: for "Forgot the password?", which explains how to reset it in config.txt.)
+const PUBLIC_METHODS = new Set<string>([
+  'app.info',
+  'settings.get',
+  'i18n.get',
+  'i18n.setLanguage',
+  'data.openFolder',
+  'auth.status',
+  'auth.login',
+  'auth.logout',
+]);
+
 export function createHandlers(ctx: HandlerContext): Handlers {
   const db = () => ctx.db();
-  return {
+  // The logged-in user of the window. It lives in the main process only, so the screens cannot fake it.
+  let session: Session | null = null;
+  const requireSession = (): Session => {
+    if (!session || !sessionUser(db(), session)) {
+      session = null;
+      throw new AppError('NOT_LOGGED_IN', tr('Please log in again.'));
+    }
+    return session;
+  };
+  const handlers: Handlers = {
     'app.info': () => ctx.appInfo(),
+
+    'auth.status': () => authStatus(db(), session),
+    'auth.login': (input) => {
+      session = login(db(), obj(input));
+      return authStatus(db(), session);
+    },
+    'auth.logout': () => {
+      session = null;
+      return authStatus(db(), session);
+    },
+    'auth.changePassword': (input) => {
+      changePassword(db(), requireSession(), obj(input));
+      return authStatus(db(), session);
+    },
+    'auth.keepDefault': () => {
+      keepDefaultPassword(db(), requireSession());
+      return authStatus(db(), session);
+    },
+
     'settings.get': () => getSettings(db()),
     'settings.update': (patch) => updateSettings(db(), opt(patch)),
+    'currencies.list': () => listCurrencies(db()),
+    'currencies.create': (input) => createCurrency(db(), obj(input)),
+    'currencies.update': (args) => {
+      const a = obj<{ id: number; input: unknown }>(args);
+      return updateCurrency(db(), id(a.id), obj(a.input));
+    },
+    'currencies.delete': (cid) => deleteCurrency(db(), id(cid)),
     'dashboard.summary': () => dashboardSummary(db()),
 
     'contacts.list': (q) => listContacts(db(), opt(q)),
@@ -126,7 +178,8 @@ export function createHandlers(ctx: HandlerContext): Handlers {
       const a = obj<{ id: number; input: unknown }>(args);
       return updatePurchase(db(), id(a.id), obj(a.input));
     },
-    'purchases.delete': (pid) => deletePurchase(db(), id(pid)),
+    'purchases.delete': (arg) =>
+      typeof arg === 'number' ? deletePurchase(db(), id(arg)) : deletePurchase(db(), id(arg?.id), arg?.force === true),
 
     'services.list': (q) => listServices(db(), opt(q)),
     'services.options': () => serviceOptions(db()),
@@ -199,7 +252,20 @@ export function createHandlers(ctx: HandlerContext): Handlers {
     'i18n.openConfig': () => ctx.openConfig(),
     'config.defaults': () => ctx.configDefaults(),
     'help.savePdf': () => ctx.saveHelpPdf(),
+    'print.savePdf': (args) => ctx.savePrintPdf(String(obj<{ name?: unknown }>(args).name ?? '')),
+    'print.openFile': (filePath) => ctx.openPrintedFile(String(filePath ?? '')),
   };
+  // Everything else needs a logged-in user.
+  const guarded = handlers as unknown as Record<string, (arg: unknown) => unknown>;
+  for (const method of Object.keys(guarded)) {
+    if (PUBLIC_METHODS.has(method)) continue;
+    const fn = guarded[method];
+    guarded[method] = (arg) => {
+      requireSession();
+      return fn(arg);
+    };
+  }
+  return handlers;
 }
 
 export { isDatabaseEmpty };

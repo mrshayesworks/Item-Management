@@ -66,6 +66,28 @@ const SCRIPT = String.raw`
   };
 
   try {
+    const loginWith = async (password) => {
+      setValue(await waitFor(() => document.querySelector('input[name=password]'), 'login screen'), password);
+      await tap(document.querySelector('form button[type=submit]'));
+    };
+
+    await step('log in: the first start shows the default user; nothing can be read before; a wrong password is refused', async () => {
+      await waitFor(() => document.querySelector('input[name=password]'), 'login screen');
+      expect(document.body.textContent.includes('admin123'), 'the first start should show the default password');
+      expect(document.querySelector('input[name=username]').value === 'admin', 'user name not filled in');
+      let refused = '';
+      try { await call('contacts.list', {}); } catch (e) { refused = e.message; }
+      expect(refused, 'data must not be readable before logging in');
+      await loginWith('wrong');
+      await waitFor(() => document.body.textContent.includes('not correct'), 'wrong password message');
+      await loginWith('admin123');
+      const d = await dialogWith('Change the default password?');
+      await tap(button(d, 'Keep admin123'));
+      await waitFor(() => !topDialog(), 'question closed');
+      const s = await call('auth.status');
+      expect(s.loggedIn && s.defaultPassword && s.keepDefault, 'status after keeping the default password: ' + JSON.stringify(s));
+    });
+
     await step('first start: welcome screen, start empty', async () => {
       await waitFor(() => document.body.textContent.includes('Welcome to Item Management'), 'welcome screen');
       setValue(field(document, 'Business name'), 'Test Garage');
@@ -127,7 +149,8 @@ const SCRIPT = String.raw`
       await tap(button(d, 'Register and save order'));
       await waitFor(() => !topDialog(), 'dialog closed');
       const m = (await call('materials.list', {}))[0];
-      expect(m && m.name === 'Car shampoo' && m.purchasesTotal === 3500 && m.unpaidTotal === 3500 && m.supplierName === 'Ben Clark' && m.supplierCompany === 'Clean Supply Co' && m.currentPrice === 350,
+      const one = (list, amount) => list.length === 1 && list[0].amount === amount;
+      expect(m && m.name === 'Car shampoo' && one(m.purchasesTotal, 3500) && one(m.unpaidTotal, 3500) && m.supplierName === 'Ben Clark' && m.supplierCompany === 'Clean Supply Co' && m.currentPrice === 350,
         'material/order not saved correctly: ' + JSON.stringify(m));
       // The list of orders shows the seller with the company and the phone number.
       await go('#/materials?tab=orders');
@@ -180,6 +203,31 @@ const SCRIPT = String.raw`
       const s = (await call('sales.list', {})).rows[0];
       expect(s && s.total === 4000 && s.materialCost === 175 && s.profit === 3825 && s.status === 'unpaid' && s.buyerName === 'Tom Driver',
         'sale not saved correctly: ' + JSON.stringify(s));
+    });
+
+    await step('not enough in stock (10 L bought, 0.5 L used): Save opens the window to record what was bought; go back', async () => {
+      await go('#/sales?new=1');
+      const d = await dialogWith('New sale');
+      await pick(field(d, 'Service'), 'Car wash');
+      await waitFor(() => field(d, 'Price per car').value === '20', 'price filled in');
+      await tap(button(d, 'Add material'));
+      await sleep(150);
+      const combos = d.querySelectorAll('input[role=combobox]');
+      const matInput = combos[combos.length - 1];
+      await pick(matInput, 'Car shampoo');
+      await waitFor(() => d.textContent.includes('In stock: 9.5 L'), 'stock shown under the material');
+      setValue(matInput.closest('.grid').querySelectorAll('input')[1], '12');
+      await waitFor(() => d.textContent.includes('Not enough in stock: 9.5 L'), 'red warning while typing');
+      await tap(button(d, 'Save sale'));
+      const r = await dialogWith('Not enough materials in stock');
+      expect(r.textContent.includes('Missing: 2.5 L') && r.textContent.includes('Add the missing 2.5 L to the last order'), 'missing quantity not shown');
+      expect(r.textContent.includes('10 L → 12.5 L') && r.textContent.includes('Ben Clark'), 'change of the last order not shown');
+      await tap(button(r, 'Go back'));
+      await waitFor(() => topDialog() === d, 'back to the sale');
+      expect((await call('sales.list', {})).total === 1, 'the sale was saved although there is not enough in stock');
+      await tap(button(d, 'Cancel'));
+      await tap(button(await dialogWith('Discard your changes'), 'Discard'));
+      await waitFor(() => !topDialog(), 'closed');
     });
 
     await step('receive the payment from Transactions → Unpaid bills', async () => {
@@ -292,6 +340,30 @@ const SCRIPT = String.raw`
       expect(refused && (await call('sales.list', {})).total === 2, 'erase without exact confirmation must be refused');
     });
 
+    await step('change the password in Settings, log out, then only the new password works', async () => {
+      await go('#/settings');
+      await tap(button(document, 'Change password'));
+      const d = await dialogWith('Current password');
+      setValue(d.querySelector('input[name=currentPassword]'), 'admin123');
+      setValue(d.querySelector('input[name=newPassword]'), 'garage77');
+      setValue(d.querySelector('input[name=repeatPassword]'), 'garage78');
+      await tap(button(d, 'Change password'));
+      await waitFor(() => d.textContent.includes('not the same'), 'message: the two passwords differ');
+      setValue(d.querySelector('input[name=repeatPassword]'), 'garage77');
+      await tap(button(d, 'Change password'));
+      await waitFor(() => !topDialog(), 'dialog closed');
+      expect(!(await call('auth.status')).defaultPassword, 'the password is still the default one');
+      await tap(Array.from(document.querySelectorAll('aside button')).find((b) => b.textContent.includes('Log out')));
+      await waitFor(() => document.querySelector('input[name=password]'), 'login screen after logging out');
+      expect(!document.body.textContent.includes('admin123'), 'the default password must not be shown after the first start');
+      await loginWith('admin123');
+      await waitFor(() => document.body.textContent.includes('not correct'), 'old password refused');
+      await loginWith('garage77');
+      await waitFor(() => document.querySelector('aside'), 'program open again');
+      await sleep(400);
+      expect(!topDialog(), 'no question about the default password any more');
+    });
+
     await step('text size setting enlarges the whole interface', async () => {
       await go('#/settings');
       await tap(button(document, 'Extra large'));
@@ -321,6 +393,195 @@ const SCRIPT = String.raw`
       await waitFor(() => document.documentElement.lang === 'en' && document.body.textContent.includes('Reload language files'), 'English screen');
       expect((await errorOf()) === englishError, 'messages did not switch back to English');
     });
+
+    await step('record the missing material with the sale: added to the last order, then as a new order at another price', async () => {
+      // After the restore: Car shampoo 10 L bought at $3.50 ($15.00 of $35.00 paid), 0.5 L used.
+      const newSale = async (description) => {
+        await go('#/sales?new=1');
+        const d = await dialogWith('New sale');
+        await pick(field(d, 'Service'), 'Car wash');
+        await waitFor(() => field(d, 'Price per car').value === '20', 'price filled in');
+        setValue(field(d, 'Description'), description);
+        await tap(button(d, 'Add material'));
+        await sleep(150);
+        const combos = d.querySelectorAll('input[role=combobox]');
+        const matInput = combos[combos.length - 1];
+        await pick(matInput, 'Car shampoo');
+        return { d, qty: matInput.closest('.grid').querySelectorAll('input')[1] };
+      };
+      const shampoo = async () => (await call('materials.list', {})).find((x) => x.name === 'Car shampoo');
+
+      // 12 L needed, 9.5 L in stock: the missing 2.5 L are added to the last order (the default choice).
+      let { d, qty } = await newSale('Big truck');
+      setValue(qty, '12');
+      await tap(button(d, 'Save sale'));
+      let r = await dialogWith('Not enough materials in stock');
+      await waitFor(() => r.textContent.includes('Already paid: $15.00. Still to pay: $28.75.'), 'what is paid and what is owed');
+      await tap(button(r, 'Save the order and the sale'));
+      await waitFor(() => !topDialog(), 'sale saved');
+      const order = (await call('purchases.list', { search: 'Car shampoo' })).rows[0];
+      expect(order.quantity === 12.5 && order.total === 4375 && order.paid === 1500 && order.status === 'partial', 'order not extended: ' + JSON.stringify(order));
+      expect((await shampoo()).stockQty === 0, 'stock should be 0');
+
+      // 3 L more with nothing in stock: a new order at $4.00, paid in full. The cost of the sale follows the new price.
+      ({ d, qty } = await newSale('Bus'));
+      setValue(qty, '3');
+      await tap(button(d, 'Save sale'));
+      r = await dialogWith('Not enough materials in stock');
+      await tap(Array.from(r.querySelectorAll('label')).find((l) => l.textContent.includes('Record a new order')));
+      await waitFor(() => r.textContent.includes('Order date'), 'new order fields');
+      setValue(field(r, 'Price per L'), '4');
+      await tap(button(r, 'Paid in full'));
+      await tap(button(r, 'Save the order and the sale'));
+      await waitFor(() => !topDialog(), 'sale saved with a new order');
+      const orders = (await call('purchases.list', { search: 'Car shampoo' })).rows;
+      expect(orders.length === 2 && orders[0].quantity === 3 && orders[0].unitCost === 400 && orders[0].status === 'paid', 'new order wrong: ' + JSON.stringify(orders[0]));
+      const sale = (await call('sales.list', { search: 'Bus' })).rows[0];
+      expect(sale && sale.materialCost === 1200, 'the cost should follow the new price: ' + JSON.stringify(sale));
+      expect((await shampoo()).stockQty === 0, 'stock should be 0 again');
+    });
+
+    await step('several currencies: add RUB, buy a material in rubles, a service in rubles is sold in rubles, a cost in rubles stays apart, analysis by currency', async () => {
+      const t = new Date();
+      const today = t.getFullYear() + '-' + String(t.getMonth() + 1).padStart(2, '0') + '-' + String(t.getDate()).padStart(2, '0');
+      const month = { from: today.slice(0, 8) + '01', to: today, groupBy: 'day' };
+      const usdBefore = (await call('analysis.overview', month)).totals;
+      // Rubles, from the common currencies (no exchange rate to type).
+      await go('#/settings');
+      await tap(button(document, 'Add a currency'));
+      const cd = await dialogWith('Add a currency');
+      await tap(Array.from(cd.querySelectorAll('button')).find((b) => b.textContent.trim() === '₽ RUB'));
+      await waitFor(() => cd.querySelector('input[name=code]').value === 'RUB' && cd.textContent.includes('1,234.50 ₽'), 'rubles filled in');
+      expect(!cd.querySelector('input[name=rate]') && !/exchange rate:/i.test(cd.textContent), 'no exchange rate must be asked');
+      await tap(button(cd, 'Add currency'));
+      await waitFor(() => !topDialog(), 'currency added');
+      const currencies = await call('currencies.list');
+      const usd = currencies.find((c) => c.isDefault);
+      const rub = currencies.find((c) => c.code === 'RUB');
+      expect(usd && usd.code === 'USD' && rub && !rub.isDefault, 'currencies: ' + JSON.stringify(currencies));
+
+      // 10 jars of wax bought at 150 ₽: the order, its total and its payment are in rubles.
+      await go('#/materials?new=1');
+      const md = await dialogWith('Register a material');
+      setValue(field(md, 'Material name'), 'Car wax');
+      setValue(field(md, 'Unit'), 'jar');
+      await tap(button(md, 'Register material'));
+      await waitFor(() => !topDialog(), 'material registered');
+      await go('#/materials?tab=orders&new=1');
+      const od = await dialogWith('New material order');
+      await pick(field(od, 'Material'), 'Car wax');
+      setValue(field(od, 'Quantity'), '10');
+      setValue(od.querySelector('select[name=currency]'), String(rub.id));
+      setValue(field(od, 'Price per jar'), '150');
+      await waitFor(() => od.textContent.includes('1,500.00 ₽'), 'order total in rubles');
+      await tap(button(od, 'Paid in full'));
+      await tap(Array.from(od.querySelectorAll('button')).reverse().find((b) => /^Save/.test(b.textContent.trim())));
+      await waitFor(() => !topDialog(), 'order saved');
+      const order = (await call('purchases.list', { search: 'Car wax' })).rows[0];
+      expect(order && order.currencyId === rub.id && order.total === 150000 && order.status === 'paid', 'order in rubles wrong: ' + JSON.stringify(order));
+      const wax = (await call('materials.list', {})).find((x) => x.name === 'Car wax');
+      expect(wax.currencyId === rub.id && wax.currentPrice === 15000, 'the price of the material should be in rubles: ' + JSON.stringify(wax));
+
+      // A new service with the wax as material is priced in rubles, like the wax (no currency to choose).
+      await go('#/sales?tab=services&new=1');
+      const sd = await dialogWith('New service');
+      setValue(field(sd, 'Service name'), 'Polish');
+      setValue(field(sd, 'Sold per'), 'car');
+      await tap(button(sd, 'Add material'));
+      await sleep(150);
+      const serviceCombos = sd.querySelectorAll('input[role=combobox]');
+      await pick(serviceCombos[serviceCombos.length - 1], 'Car wax');
+      await waitFor(() => sd.querySelector('select[name=currency]').value === String(rub.id), 'currency of the material chosen for the service');
+      setValue(field(sd, 'Usual price'), '500');
+      await waitFor(() => sd.textContent.includes('350.00 ₽'), 'estimated profit in rubles');
+      await tap(button(sd, 'Add service'));
+      await waitFor(() => !topDialog(), 'service saved');
+      const polish = (await call('services.list', {})).find((x) => x.name === 'Polish');
+      expect(polish && polish.currencyId === rub.id && polish.defaultPrice === 50000, 'service in rubles wrong: ' + JSON.stringify(polish));
+
+      // Its sale is in rubles at the usual price; the wax costs 150 ₽.
+      await go('#/sales?new=1');
+      const d = await dialogWith('New sale');
+      await pick(field(d, 'Service'), 'Polish');
+      const currencyOf = (dialog) => dialog.querySelector('select[name=currency]').value;
+      await waitFor(() => field(d, 'Price per car').value === '500' && currencyOf(d) === String(rub.id), 'price and currency of the service');
+      await waitFor(() => d.textContent.includes('150.00 ₽') && d.textContent.includes('350.00 ₽'), 'cost and profit in rubles');
+      // In dollars the usual price cannot be used (no exchange rate): it is cleared, and comes back in rubles.
+      setValue(d.querySelector('select[name=currency]'), String(usd.id));
+      await waitFor(() => field(d, 'Price per car').value === '' && d.textContent.includes('Usual price: 500.00 ₽'), 'price cleared in dollars');
+      setValue(d.querySelector('select[name=currency]'), String(rub.id));
+      await waitFor(() => field(d, 'Price per car').value === '500', 'usual price back in rubles');
+      setValue(field(d, 'Description'), 'Black SUV');
+      await pick(field(d, 'Buyer (customer)'), 'Tom Driver');
+      await tap(button(d, 'Paid in full'));
+      await tap(button(d, 'Save sale'));
+      await waitFor(() => !topDialog(), 'sale in rubles saved');
+      const s = (await call('sales.list', { search: 'Black SUV' })).rows[0];
+      expect(s && s.currencyId === rub.id && s.total === 50000 && s.materialCost === 15000 && s.profit === 35000 && s.paid === 50000 && s.otherCosts.length === 0,
+        'sale in rubles wrong: ' + JSON.stringify(s));
+
+      // A sale in dollars with the wax bought in rubles: that cost stays in rubles, apart from the profit in dollars.
+      await go('#/sales?new=1');
+      const d2 = await dialogWith('New sale');
+      await pick(field(d2, 'Service'), 'Car wash');
+      await waitFor(() => field(d2, 'Price per car').value === '20' && currencyOf(d2) === String(usd.id), 'price in dollars');
+      setValue(field(d2, 'Description'), 'Waxed van');
+      await tap(button(d2, 'Add material'));
+      await sleep(150);
+      const combos = d2.querySelectorAll('input[role=combobox]');
+      await pick(combos[combos.length - 1], 'Car wax');
+      await waitFor(() => d2.textContent.includes('−150.00 ₽') && d2.textContent.includes('no exchange rate'), 'cost in rubles shown apart');
+      await tap(button(d2, 'Paid in full'));
+      await tap(button(d2, 'Save sale'));
+      await waitFor(() => !topDialog(), 'sale in dollars saved');
+      const v = (await call('sales.list', { search: 'Waxed van' })).rows[0];
+      expect(v && v.currencyId === usd.id && v.total === 2000 && v.materialCost === 0 && v.profit === 2000 && v.otherCosts.length === 1 && v.otherCosts[0].currencyId === rub.id && v.otherCosts[0].amount === 15000,
+        'sale in dollars with a cost in rubles wrong: ' + JSON.stringify(v));
+
+      // Analysis: one currency at a time, never added together.
+      const ra = await call('analysis.overview', { ...month, currencyId: rub.id });
+      expect(ra.currencyId === rub.id && ra.totals.revenue === 50000 && ra.totals.materialCost === 30000, 'analysis in rubles: ' + JSON.stringify(ra.totals));
+      const ua = await call('analysis.overview', { ...month, currencyId: usd.id });
+      expect(ua.totals.revenue === usdBefore.revenue + 2000 && ua.totals.materialCost === usdBefore.materialCost && ua.currencies.includes(rub.id),
+        'analysis in dollars: ' + JSON.stringify(ua.totals) + ' before: ' + JSON.stringify(usdBefore));
+      await go('#/analysis');
+      const rubTab = await waitFor(() => Array.from(document.querySelectorAll('[role=tab]')).find((b) => b.textContent.trim() === '₽ RUB'), 'currency buttons');
+      await tap(rubTab);
+      await waitFor(() => document.body.textContent.includes('500.00 ₽') && document.body.textContent.includes('300.00 ₽'), 'revenue and material cost in rubles');
+    });
+
+    await step('receipt of a sale: business phone and address from Settings, no costs, saved as a PDF file, the page leaves the printing mode', async () => {
+      // The phone and address of the business (Settings → Business) are printed at the top of receipts.
+      await go('#/settings');
+      setValue(field(document, 'Phone'), '555-0100');
+      setValue(field(document, 'Address'), '1 Main Road, Springfield');
+      await tap(Array.from(document.querySelectorAll('button')).find((b) => b.textContent.trim() === 'Save'));
+      await waitFor(() => document.body.textContent.includes('Settings saved'), 'business details saved');
+      const settings = await call('settings.get');
+      expect(settings.businessPhone === '555-0100' && settings.businessAddress === '1 Main Road, Springfield', 'business details: ' + JSON.stringify(settings));
+      await go('#/sales');
+      const row = await waitFor(() => Array.from(document.querySelectorAll('tbody tr.row-link')).find((r) => r.textContent.includes('Black SUV')), 'sale in the list');
+      expect(row.textContent.includes('500.00 ₽'), 'the list should show the sale in rubles: ' + row.textContent);
+      await tap(row);
+      const drawer = await dialogWith('Payment history');
+      await tap(button(drawer, 'Receipt (print or PDF)'));
+      const rd = await dialogWith('Save the receipt as a PDF file');
+      await waitFor(
+        () => ['Test Garage', '555-0100', '1 Main Road, Springfield', 'Polish', 'Black SUV', '500.00 ₽', 'Tom Driver', 'Thank you!'].every((x) => rd.textContent.includes(x)),
+        'receipt preview',
+      );
+      expect(!rd.textContent.includes('Profit') && !rd.textContent.includes('150.00 ₽'), 'costs and profit must not be on the receipt');
+      const printed = document.getElementById('print-root');
+      expect(printed && printed.textContent.includes('Black SUV') && getComputedStyle(printed).display === 'none', 'the copy to print must be hidden on the screen');
+      await tap(button(rd, 'Save as PDF'));
+      await waitFor(() => rd.textContent.includes('Receipt saved as PDF'), 'receipt saved', 15000);
+      expect(!document.documentElement.classList.contains('printing'), 'the page must leave the printing mode');
+      await tap(button(rd, 'Close'));
+      await waitFor(() => topDialog() === drawer, 'back to the sale');
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      await waitFor(() => !topDialog(), 'details closed');
+      expect(!document.getElementById('print-root') || !document.getElementById('print-root').textContent, 'the receipt to print is removed when closed');
+    });
   } catch (e) {
     // the failing step is already in the log
   }
@@ -334,6 +595,9 @@ export async function runE2E(win: BrowserWindow, outDir: string): Promise<void> 
   win.webContents.on('console-message', (_e, level, message) => {
     if (level >= 2) consoleLines.push(`[error] ${message}`);
   });
+  // Receipts are saved as PDF in the output folder (no dialog in this mode): start without old ones.
+  const isReceipt = (name: string) => /^Receipt .*\.pdf$/.test(name);
+  for (const name of fs.readdirSync(outDir)) if (isReceipt(name)) fs.rmSync(path.join(outDir, name));
   await new Promise<void>((resolve) => win.webContents.once('did-finish-load', () => resolve()));
   await new Promise((resolve) => setTimeout(resolve, 1500));
   let lines: string[];
@@ -341,6 +605,15 @@ export async function runE2E(win: BrowserWindow, outDir: string): Promise<void> 
     lines = (await win.webContents.executeJavaScript(SCRIPT, true)) as string[];
   } catch (err) {
     lines = [`FAIL  script error: ${(err as Error).message}`];
+  }
+  if (lines.some((l) => l.startsWith('PASS  receipt of a sale'))) {
+    const receipt = fs.readdirSync(outDir).find(isReceipt);
+    const bytes = receipt ? fs.readFileSync(path.join(outDir, receipt)) : null;
+    lines.push(
+      bytes && bytes.subarray(0, 5).toString('latin1') === '%PDF-' && bytes.length > 2000
+        ? `PASS  the receipt is a PDF file: ${receipt} (${Math.round(bytes.length / 1024)} KB)`
+        : `FAIL  the receipt PDF file was not written in ${outDir}`,
+    );
   }
   for (const [name, hash] of [
     ['e2e-dashboard', '#/'],

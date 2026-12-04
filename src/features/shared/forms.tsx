@@ -8,12 +8,12 @@ import { useConfirm, useToast } from '@/components/ui/Feedback';
 import { ApiError, api, errorMessage } from '@/lib/api';
 import { useDebounced } from '@/lib/hooks';
 import { useT } from '@/lib/i18n';
-import { useMoney } from '@/lib/settings';
+import { useMoney } from '@/lib/currencies';
 
 /**
  * Runs a save call and handles the answers from the main process:
- * field errors are shown under the fields, "possible duplicate" asks the user, and the
- * call is repeated with force=true when they confirm.
+ * field errors are shown under the fields, "possible duplicate" and "please confirm" ask the user,
+ * and the call is repeated with force=true when they confirm.
  */
 export function useSubmit() {
   const t = useT();
@@ -28,7 +28,8 @@ export function useSubmit() {
     setFormError(null);
   };
 
-  async function submit<T>(fn: (force: boolean) => Promise<T>, success?: string): Promise<T | null> {
+  /** `onError` may handle an error itself (return true): it is then not shown in the form. */
+  async function submit<T>(fn: (force: boolean) => Promise<T>, success?: string, onError?: (err: ApiError) => boolean): Promise<T | null> {
     setSaving(true);
     reset();
     try {
@@ -53,11 +54,25 @@ export function useSubmit() {
             }
             return null;
           }
+          if (err instanceof ApiError && err.code === 'CONFIRM' && !force) {
+            const ok = await confirm({
+              title: t('Please confirm'),
+              message: err.message,
+              confirmText: t('Yes, continue'),
+              cancelText: t('No, go back'),
+            });
+            if (ok) {
+              force = true;
+              continue;
+            }
+            return null;
+          }
           throw err;
         }
       }
     } catch (err) {
       if (err instanceof ApiError) {
+        if (onError?.(err)) return null;
         setErrors(err.fields);
         setFormError(err.message);
       } else {
@@ -181,14 +196,18 @@ export function PaymentFields({
   total,
   direction,
   errors,
+  currencyId,
 }: {
   value: PaymentState;
   onChange: (v: PaymentState) => void;
   total: number;
   direction: 'in' | 'out';
   errors: Record<string, string | undefined>;
+  /** The currency of the bill. */
+  currencyId: number | null | undefined;
 }) {
-  const money = useMoney();
+  const formatMoney = useMoney();
+  const money = (cents: number) => formatMoney(cents, currencyId);
   const t = useT();
   const paid = amountPaidNow(value, total);
   const rest = Math.max(0, total - paid);
@@ -220,7 +239,7 @@ export function PaymentFields({
         <div className="grid grid-cols-2 gap-4">
           {value.mode === 'part' ? (
             <Field label={direction === 'in' ? t('Amount received now') : t('Amount paid now')} error={errors.amount}>
-              <MoneyInput value={value.part} onChange={(part) => set({ part })} invalid={!!errors.amount} />
+              <MoneyInput value={value.part} onChange={(part) => set({ part })} invalid={!!errors.amount} currencyId={currencyId} />
             </Field>
           ) : (
             <div />

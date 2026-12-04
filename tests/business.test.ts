@@ -6,6 +6,7 @@ import { AppDatabase, loadSqlJs, openDatabaseFile } from '../electron/db/databas
 import { SCHEMA_VERSION, currentVersion, migrate } from '../electron/db/migrations';
 import { analysisOverview, restaurantAnalysis, restaurantCost } from '../electron/services/analysis';
 import { contactOptions, createContact, deleteContact, getContact, listContacts, updateContact } from '../electron/services/contacts';
+import { defaultCurrencyId } from '../electron/services/currencies';
 import { dashboardSummary } from '../electron/services/dashboard';
 import { isDatabaseEmpty, seedDemoData } from '../electron/services/demo';
 import {
@@ -24,6 +25,7 @@ import { createSale, getSale, listSales, saleDescriptions, updateSale } from '..
 import { createService, deleteService, getService, updateService } from '../electron/services/services';
 import { getSettings, updateSettings } from '../electron/services/settings';
 import { createStockCount, prepareStockCount } from '../electron/services/stock';
+import type { SaleInput } from '../shared/types';
 import { WASM, cents, expectAppError, newDb } from './helpers';
 
 let db: AppDatabase;
@@ -49,10 +51,10 @@ describe('schema', () => {
   });
 
   it('keeps default settings and saves changes', () => {
-    expect(getSettings(db).currencySymbol).toBe('$');
-    const s = updateSettings(db, { businessName: 'My Shop', currencySymbol: '€', currencyDecimals: 0 });
-    expect(s).toMatchObject({ businessName: 'My Shop', currencySymbol: '€', currencyDecimals: 0, onboarded: false });
-    expectAppError(() => updateSettings(db, { currencyDecimals: 3 }), 'VALIDATION');
+    expect(getSettings(db).businessPhone).toBe('');
+    const s = updateSettings(db, { businessName: 'My Shop', businessPhone: '+1 555 0100', businessAddress: '1 Main Street' });
+    expect(s).toMatchObject({ businessName: 'My Shop', businessPhone: '+1 555 0100', businessAddress: '1 Main Street', onboarded: false });
+    expectAppError(() => updateSettings(db, { businessPhone: 'x'.repeat(61) }), 'VALIDATION');
   });
 });
 
@@ -125,10 +127,11 @@ describe('materials', () => {
     order('2026-01-05', 6.8);
     order('2026-02-01', 7.1);
     addPrice(db, { materialId: chicken.id, effectiveDate: '2026-02-15', unitCost: cents(7.4), note: 'Supplier price list' });
-    expect(priceAt(db, chicken.id, '2026-01-01')).toBe(cents(6.8)); // before any price: earliest known
-    expect(priceAt(db, chicken.id, '2026-01-20')).toBe(cents(6.8));
-    expect(priceAt(db, chicken.id, '2026-02-01')).toBe(cents(7.1));
-    expect(priceAt(db, chicken.id, '2026-02-20')).toBe(cents(7.4));
+    const usd = defaultCurrencyId(db);
+    expect(priceAt(db, chicken.id, '2026-01-01')).toEqual({ unitCost: cents(6.8), currencyId: usd }); // before any price: earliest known
+    expect(priceAt(db, chicken.id, '2026-01-20')?.unitCost).toBe(cents(6.8));
+    expect(priceAt(db, chicken.id, '2026-02-01')?.unitCost).toBe(cents(7.1));
+    expect(priceAt(db, chicken.id, '2026-02-20')?.unitCost).toBe(cents(7.4));
     const detail = getMaterial(db, chicken.id);
     expect(detail.currentPrice).toBe(cents(7.4));
     expect(detail.previousPrice).toBe(cents(7.1));
@@ -136,7 +139,7 @@ describe('materials', () => {
     const fromOrder = detail.prices.find((p) => p.source === 'purchase');
     expectAppError(() => deletePrice(db, fromOrder!.id), 'CONFLICT');
     deletePrice(db, manual!.id);
-    expect(priceAt(db, chicken.id, '2026-02-20')).toBe(cents(7.1));
+    expect(priceAt(db, chicken.id, '2026-02-20')?.unitCost).toBe(cents(7.1));
   });
 
   it('protects materials that have history', () => {
@@ -269,6 +272,15 @@ describe('services and sales', () => {
       paymentMethod: 'cash',
       amountPaid: cents(140),
     });
+    createPurchase(db, {
+      materialId: rice.id,
+      supplierId: supplier.id,
+      orderDate: '2026-01-01',
+      quantity: 10,
+      unitCost: cents(1.5),
+      paymentMethod: 'cash',
+      amountPaid: cents(15),
+    });
     updateService(db, catering.id, {
       name: 'Catering',
       type: 'normal',
@@ -290,7 +302,7 @@ describe('services and sales', () => {
       amountPaid: cents(500),
       dueDate: '2026-02-01',
       materials: [
-        { materialId: chicken.id, quantity: 10, unitCost: priceAt(db, chicken.id, '2026-01-20') ?? 0 },
+        { materialId: chicken.id, quantity: 10, unitCost: priceAt(db, chicken.id, '2026-01-20')?.unitCost ?? 0 },
         { materialId: rice.id, quantity: 5, unitCost: cents(1.5) },
       ],
     });
@@ -318,6 +330,167 @@ describe('services and sales', () => {
         }),
       'POSSIBLE_DUPLICATE',
     );
+  });
+
+  it('does not let a sale use more material than is in stock', () => {
+    const { supplier, buyer, catering, rice } = setupBasics();
+    const buy = (quantity: number) =>
+      createPurchase(db, {
+        materialId: rice.id,
+        supplierId: supplier.id,
+        orderDate: '2026-01-02',
+        quantity,
+        unitCost: cents(700),
+        paymentMethod: 'cash',
+        amountPaid: cents(700 * quantity),
+      });
+    const sale = (riceQty: number) => ({
+      serviceId: catering.id,
+      saleDate: '2026-01-10',
+      buyerId: buyer.id,
+      quantity: 1,
+      unitPrice: cents(1500),
+      paymentMethod: 'cash' as const,
+      amountPaid: cents(1500),
+      materials: [{ materialId: rice.id, quantity: riceQty, unitCost: cents(700) }],
+    });
+    const order = buy(2);
+    // Bought 2, the sale needs 5: refused. The line shows the stock, the message names the material.
+    const err = expectAppError(() => createSale(db, sale(5)), 'NOT_ENOUGH_STOCK');
+    expect(err.fields?.['materials.0.quantity']).toBe('Not enough in stock: 2 kg');
+    expect(err.message).toMatch(/“Rice” in stock: 2 kg/);
+    expect(listSales(db).total).toBe(0);
+    // Exactly the stock is fine.
+    const s = createSale(db, sale(2));
+    expect(getMaterial(db, rice.id).stockQty).toBe(0);
+    // Editing: the same quantity or less can always be saved, more than the stock cannot.
+    updateSale(db, s.id, { ...sale(2), description: 'Corrected' });
+    expectAppError(() => updateSale(db, s.id, sale(3)), 'NOT_ENOUGH_STOCK');
+    updateSale(db, s.id, sale(1));
+    expect(getMaterial(db, rice.id).stockQty).toBe(1);
+    // A new order makes the stock available.
+    buy(4);
+    updateSale(db, s.id, sale(5));
+    expect(getMaterial(db, rice.id).stockQty).toBe(1);
+    // Stock below zero (the first order was deleted after the sale): the old sale can still be corrected,
+    // but not use more.
+    expectAppError(() => deletePurchase(db, order.id), 'CONFIRM');
+    deletePurchase(db, order.id, true);
+    expect(getMaterial(db, rice.id).stockQty).toBe(-1);
+    updateSale(db, s.id, { ...sale(5), notes: 'Checked' });
+    updateSale(db, s.id, sale(4));
+    expect(getMaterial(db, rice.id).stockQty).toBe(0);
+    expectAppError(() => updateSale(db, s.id, sale(5)), 'NOT_ENOUGH_STOCK');
+    // The refused change was not saved.
+    expect(getSale(db, s.id).materials[0].quantity).toBe(4);
+  });
+
+  it('records the missing material together with the sale: added to the last order, or as a new order', () => {
+    const { supplier, buyer, catering, rice } = setupBasics();
+    // Bought 2 and paid them; the sale needs 5.
+    const first = createPurchase(db, {
+      materialId: rice.id,
+      supplierId: supplier.id,
+      orderDate: '2026-01-02',
+      quantity: 2,
+      unitCost: cents(700),
+      paymentMethod: 'cash',
+      amountPaid: cents(1400),
+    });
+    const sale = (riceQty: number, extra: Partial<SaleInput> = {}): SaleInput => ({
+      serviceId: catering.id,
+      saleDate: '2026-01-10',
+      buyerId: buyer.id,
+      quantity: 1,
+      unitPrice: cents(1500),
+      paymentMethod: 'cash',
+      amountPaid: cents(1500),
+      materials: [{ materialId: rice.id, quantity: riceQty, unitCost: cents(700), followPrice: true }],
+      ...extra,
+    });
+    const newOrder = (quantity: number, unitCost: number, amountPaid: number, supplierId: number | null = supplier.id) => ({
+      materialId: rice.id,
+      quantity,
+      unitCost,
+      supplierId,
+      orderDate: '2026-01-10',
+      paymentMethod: 'cash' as const,
+      amountPaid,
+    });
+
+    // Added to the last order: 2 → 5. The 2 stay paid, the 3 are owed to the seller.
+    const s1 = createSale(db, sale(5, { restock: [{ materialId: rice.id, addToPurchaseId: first.id, quantity: 3 }] }));
+    expect(getPurchase(db, first.id)).toMatchObject({ quantity: 5, total: cents(3500), paid: cents(1400), balance: cents(2100), status: 'partial' });
+    expect(openBills(db).payables.map((b) => b.balance)).toEqual([cents(2100)]);
+    expect(getMaterial(db, rice.id).stockQty).toBe(0);
+    expect(getSale(db, s1.id).materials[0]).toMatchObject({ quantity: 5, unitCost: cents(700) });
+
+    // A new order at another price, paid in full: the cost of the sale follows the price of that date.
+    const s2 = createSale(db, sale(3, { description: 'Second', restock: [newOrder(3, cents(750), cents(2250))] }));
+    const orders = listPurchases(db, { materialId: rice.id }).rows;
+    expect(orders).toHaveLength(2);
+    expect(orders[0]).toMatchObject({ quantity: 3, unitCost: cents(750), total: cents(2250), status: 'paid', orderDate: '2026-01-10' });
+    expect(getSale(db, s2.id).materialCost).toBe(cents(2250));
+    expect(getMaterial(db, rice.id).stockQty).toBe(0);
+
+    // Nothing is saved when something is wrong: no seller for an order paid later, too little bought,
+    // or a possible double entry of the sale.
+    const err = expectAppError(() => createSale(db, sale(2, { description: 'Third', restock: [newOrder(2, cents(700), 0, null)] })), 'VALIDATION');
+    expect(err.fields?.['restock.0.supplierId']).toMatch(/seller/i);
+    expectAppError(() => createSale(db, sale(2, { description: 'Third', restock: [newOrder(1, cents(700), cents(700))] })), 'NOT_ENOUGH_STOCK');
+    expectAppError(() => createSale(db, sale(3, { description: 'Second', restock: [newOrder(3, cents(750), cents(2250))] })), 'POSSIBLE_DUPLICATE');
+    expect(listPurchases(db, { materialId: rice.id }).total).toBe(2);
+    expect(listSales(db).total).toBe(2);
+    // An order for a material the sale does not use is refused.
+    const flour = createMaterial(db, { name: 'Flour', unit: 'kg' });
+    const e2 = expectAppError(() => createSale(db, sale(0.5, { description: 'Fourth', restock: [{ ...newOrder(1, cents(1), cents(1)), materialId: flour.id }] })), 'VALIDATION');
+    expect(e2.fields?.['restock.0.materialId']).toBeTruthy();
+
+    // Editing a sale: the extra material can be bought with the change too.
+    updateSale(db, s1.id, sale(6, { restock: [newOrder(1, cents(750), cents(750))] }));
+    expect(getMaterial(db, rice.id).stockQty).toBe(0);
+
+    // The last order has no seller: one is needed, because part of the order becomes unpaid.
+    const noSeller = createPurchase(db, { materialId: flour.id, orderDate: '2026-01-03', quantity: 1, unitCost: cents(100), paymentMethod: 'cash', amountPaid: cents(100) });
+    const flourSale: SaleInput = { ...sale(0), description: 'Cake', materials: [{ materialId: flour.id, quantity: 3, unitCost: cents(100) }] };
+    const e3 = expectAppError(() => createSale(db, { ...flourSale, restock: [{ materialId: flour.id, addToPurchaseId: noSeller.id, quantity: 2 }] }), 'VALIDATION');
+    expect(e3.fields?.['restock.0.supplierId']).toBeTruthy();
+    createSale(db, { ...flourSale, restock: [{ materialId: flour.id, addToPurchaseId: noSeller.id, quantity: 2, supplierId: supplier.id }] });
+    expect(getPurchase(db, noSeller.id)).toMatchObject({ quantity: 3, supplierId: supplier.id, balance: cents(200) });
+  });
+
+  it('asks before a change of an order pushes the stock below zero', () => {
+    const { supplier, buyer, catering, rice } = setupBasics();
+    const base = { materialId: rice.id, supplierId: supplier.id, orderDate: '2026-01-02', quantity: 5, unitCost: cents(2), paymentMethod: 'cash' as const, amountPaid: 0 };
+    const order = createPurchase(db, base);
+    createSale(db, {
+      serviceId: catering.id,
+      saleDate: '2026-01-10',
+      buyerId: buyer.id,
+      quantity: 1,
+      unitPrice: cents(30),
+      paymentMethod: 'cash',
+      amountPaid: cents(30),
+      materials: [{ materialId: rice.id, quantity: 4, unitCost: cents(2) }],
+    });
+    // 5 bought, 4 used: the order can go down to 4; at 3 the stock would be −1.
+    updatePurchase(db, order.id, { ...base, quantity: 4 });
+    const err = expectAppError(() => updatePurchase(db, order.id, { ...base, quantity: 3 }), 'CONFIRM');
+    expect(err.message).toMatch(/“Rice” would go below zero \(-1 kg\)/);
+    expect(getPurchase(db, order.id).quantity).toBe(4);
+    updatePurchase(db, order.id, { ...base, quantity: 3, force: true });
+    expect(getMaterial(db, rice.id).stockQty).toBe(-1);
+    expectAppError(() => deletePurchase(db, order.id), 'CONFIRM');
+    expect(listPurchases(db, { materialId: rice.id }).total).toBe(1);
+    deletePurchase(db, order.id, true);
+    expect(listPurchases(db, { materialId: rice.id }).total).toBe(0);
+  });
+
+  it('refuses a price typed in the "Sold per" box of a service', () => {
+    const err = expectAppError(() => createService(db, { name: 'Whole sale', type: 'normal', unit: '150000', defaultPrice: 0 }), 'VALIDATION');
+    expect(err.fields?.unit).toMatch(/Usual price/);
+    expectAppError(() => createService(db, { name: 'Whole sale', type: 'normal', unit: '1,500.00', defaultPrice: 0 }), 'VALIDATION');
+    expect(createService(db, { name: 'Whole sale', type: 'normal', unit: 'bus', defaultPrice: cents(150000) }).unit).toBe('bus');
   });
 
   it('requires the buyer only when the customer pays later', () => {
@@ -349,7 +522,9 @@ describe('services and sales', () => {
     });
     expect(r).toMatchObject({ serviceType: 'restaurant', materialCost: 0, profit: 0, status: 'paid' });
     expect(getSale(db, r.id).materials).toHaveLength(0);
-    expect(saleDescriptions(db, restaurant.id)).toEqual([{ description: 'Daily sales (cash)', unitPrice: cents(640), count: 1 }]);
+    expect(saleDescriptions(db, restaurant.id)).toEqual([
+      { description: 'Daily sales (cash)', unitPrice: cents(640), currencyId: defaultCurrencyId(db), count: 1 },
+    ]);
   });
 
   it('lists the selling history with filters and totals', () => {
@@ -359,7 +534,7 @@ describe('services and sales', () => {
     createSale(db, { serviceId: catering.id, saleDate: '2025-12-01', buyerId: buyer.id, quantity: 1, unitPrice: cents(50), paymentMethod: 'cash', amountPaid: cents(50) });
     const jan = listSales(db, { from: '2026-01-01', to: '2026-01-31' });
     expect(jan.total).toBe(2);
-    expect(jan.summary).toMatchObject({ total: cents(700), paid: cents(500), balance: cents(200) });
+    expect(jan.summary).toMatchObject([{ currencyId: defaultCurrencyId(db), count: 2, total: cents(700), paid: cents(500), balance: cents(200) }]);
     expect(listSales(db, { serviceType: 'restaurant' }).total).toBe(1);
     expect(listSales(db, { search: 'anna' }).total).toBe(2);
     expect(listSales(db, { status: 'unpaid' }).total).toBe(1);
@@ -389,9 +564,12 @@ describe('contacts', () => {
     createPayment(db, { direction: 'out', paymentDate: '2026-01-15', amount: cents(15), method: 'cash', category: 'Transport', contactId: supplier.id });
 
     const anna = listContacts(db, { search: 'anna', role: 'buyer' }).find((c) => c.id === buyer.id)!;
-    expect(anna).toMatchObject({ salesCount: 1, salesTotal: cents(300), received: cents(100), receivable: cents(200) });
+    expect(anna).toMatchObject({ salesCount: 1, balances: [{ salesTotal: cents(300), received: cents(100), receivable: cents(200) }] });
     const metro = getContact(db, supplier.id);
-    expect(metro).toMatchObject({ purchasesTotal: cents(50), paid: cents(20), payable: cents(30), otherOut: cents(15) });
+    expect(metro).toMatchObject({
+      purchasesCount: 1,
+      balances: [{ currencyId: defaultCurrencyId(db), purchasesTotal: cents(50), paid: cents(20), payable: cents(30), otherOut: cents(15) }],
+    });
     expect(metro.payments).toHaveLength(2);
     expect(listContacts(db, { role: 'seller' }).map((c) => c.name)).toEqual(['Metro Wholesale']);
     expectAppError(() => deleteContact(db, buyer.id), 'CONFLICT');
@@ -457,7 +635,7 @@ describe('restaurant food cost', () => {
     buy('2026-02-10', 10, 6);
     addPrice(db, { materialId: chicken.id, effectiveDate: '2026-02-01', unitCost: cents(6) });
     createStockCount(db, { serviceId: restaurant.id, countDate: '2026-02-28', lines: [{ materialId: chicken.id, quantity: 3.333 }] });
-    const feb = restaurantCost(db, restaurant.id, '2026-02-01', '2026-02-28');
+    const feb = restaurantCost(db, restaurant.id, '2026-02-01', '2026-02-28', defaultCurrencyId(db));
     expect(feb).toMatchObject({ method: 'inventory', purchases: cents(60), opening: { date: '2026-01-31', value: cents(50) } });
     expect(feb.closing?.value).toBe(cents(20));
     expect(feb.cogs).toBe(cents(90));
@@ -505,7 +683,7 @@ describe('transactions and analysis', () => {
     expect(bills.payables.map((b) => b.balance)).toEqual([cents(60)]);
 
     const ledger = listLedger(db, { ...period, direction: 'out' });
-    expect(ledger.totals.moneyOut).toBe(cents(100));
+    expect(ledger.totals.map((t) => t.moneyOut)).toEqual([cents(100)]);
     expect(listLedger(db, { kind: 'other' }).total).toBe(3);
 
     const a = analysisOverview(db, period);
@@ -530,6 +708,14 @@ describe('transactions and analysis', () => {
 });
 
 describe('sample data', () => {
+  it('keeps the stock of every material above zero, whatever the day it is made', async () => {
+    for (const day of ['2026-02-14', '2026-06-30', '2026-09-03', '2027-01-10']) {
+      const d = await newDb();
+      seedDemoData(d, day);
+      expect(listMaterials(d).filter((m) => m.stockQty < 0).map((m) => `${m.name}: ${m.stockQty}`), day).toEqual([]);
+    }
+  });
+
   it('generates a consistent demo business', () => {
     seedDemoData(db, '2026-11-30');
     expectAppError(() => seedDemoData(db), 'CONFLICT');
@@ -540,7 +726,8 @@ describe('sample data', () => {
     expect(Number(db.value('SELECT COUNT(*) FROM stock_counts'))).toBeGreaterThanOrEqual(2);
     const summary = dashboardSummary(db);
     expect(summary.counts.services).toBe(4);
-    expect(summary.series).toHaveLength(30);
+    expect(summary.money).toHaveLength(1);
+    expect(summary.money[0].series).toHaveLength(30);
     const restaurant = summary.restaurants[0];
     const r = restaurantAnalysis(db, { serviceId: restaurant.id, from: '2026-10-01', to: '2026-10-31', groupBy: 'week' });
     expect(r.costMethod).toBe('inventory');

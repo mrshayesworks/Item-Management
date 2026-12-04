@@ -10,26 +10,43 @@ import type {
 } from '../../shared/types';
 import type { AppDatabase } from '../db/database';
 import { AppError, Validator, msg, nowIso, requireRow, tr } from './common';
+import { byCurrency, defaultCurrencyId } from './currencies';
 import { priceAt } from './materials';
 
 const SUMMARY_SQL = `
-SELECT c.id, c.service_id AS serviceId, sv.name AS serviceName, c.count_date AS countDate, c.total_value AS totalValue,
+SELECT c.id, c.service_id AS serviceId, sv.name AS serviceName, c.count_date AS countDate,
   (SELECT COUNT(*) FROM stock_count_lines l WHERE l.stock_count_id = c.id) AS lineCount, c.notes, c.created_at AS createdAt
 FROM stock_counts c JOIN services sv ON sv.id = c.service_id`;
 
+type SummaryRow = Omit<StockCountSummary, 'values'>;
+
+/** Adds the value of each count, by currency (each material at its price, in the currency it was bought in). */
+function withValues(db: AppDatabase, rows: SummaryRow[]): StockCountSummary[] {
+  if (!rows.length) return [];
+  const values = db.all<{ countId: number; currencyId: number; amount: number }>(
+    `SELECT stock_count_id AS countId, currency_id AS currencyId, SUM(value) AS amount FROM stock_count_lines
+     WHERE stock_count_id IN (${rows.map(() => '?').join(', ')}) GROUP BY stock_count_id, currency_id`,
+    rows.map((r) => r.id),
+  );
+  return rows.map((r) => ({ ...r, values: byCurrency(db, values.filter((v) => v.countId === r.id)) }));
+}
+
 export function listStockCounts(db: AppDatabase, args: { serviceId?: number } = {}): StockCountSummary[] {
   if (args.serviceId) {
-    return db.all<StockCountSummary>(`${SUMMARY_SQL} WHERE c.service_id = ? ORDER BY c.count_date DESC, c.id DESC`, [
-      args.serviceId,
-    ]);
+    return withValues(db, db.all<SummaryRow>(`${SUMMARY_SQL} WHERE c.service_id = ? ORDER BY c.count_date DESC, c.id DESC`, [args.serviceId]));
   }
-  return db.all<StockCountSummary>(`${SUMMARY_SQL} ORDER BY c.count_date DESC, c.id DESC`);
+  return withValues(db, db.all<SummaryRow>(`${SUMMARY_SQL} ORDER BY c.count_date DESC, c.id DESC`));
+}
+
+function readSummary(db: AppDatabase, id: number): StockCountSummary {
+  return withValues(db, [requireRow(db.get<SummaryRow>(`${SUMMARY_SQL} WHERE c.id = ?`, [id]), msg('This stock count'))])[0];
 }
 
 export function getStockCount(db: AppDatabase, id: number): StockCountDetail {
-  const summary = requireRow(db.get<StockCountSummary>(`${SUMMARY_SQL} WHERE c.id = ?`, [id]), msg('This stock count'));
+  const summary = readSummary(db, id);
   const lines = db.all<StockCountLine>(
-    `SELECT l.material_id AS materialId, m.name AS materialName, m.unit, l.quantity, l.unit_cost AS unitCost, l.value
+    `SELECT l.material_id AS materialId, m.name AS materialName, m.unit, l.quantity, l.unit_cost AS unitCost, l.value,
+       l.currency_id AS currencyId
      FROM stock_count_lines l JOIN materials m ON m.id = l.material_id
      WHERE l.stock_count_id = ? ORDER BY m.category IS NULL, m.category COLLATE NOCASE, m.name COLLATE NOCASE`,
     [id],
@@ -75,9 +92,11 @@ export function prepareStockCount(db: AppDatabase, args: { serviceId: number; da
         [m.materialId, service.id, date, last ? last.date : '0000-00-00'],
       ),
     );
+    const price = priceAt(db, m.materialId, date);
     return {
       ...m,
-      unitCost: priceAt(db, m.materialId, date),
+      unitCost: price?.unitCost ?? null,
+      currencyId: price?.currencyId ?? null,
       lastCountQty: last ? last.qty : null,
       lastCountDate: last ? last.date : null,
       purchasedSince,
@@ -119,20 +138,18 @@ export function createStockCount(db: AppDatabase, input: StockCountInput): Stock
       'INSERT INTO stock_counts (service_id, count_date, total_value, notes, created_at) VALUES (?, ?, 0, ?, ?)',
       [service.id, countDate, notes, nowIso()],
     ).lastInsertId;
-    let total = 0;
     for (const line of lines) {
-      const unitCost = priceAt(db, line.materialId, countDate) ?? 0;
-      const value = lineTotal(line.quantity, unitCost);
-      total += value;
+      // Each material at its price on the count date, in the currency it was bought in.
+      const price = priceAt(db, line.materialId, countDate);
+      const unitCost = price?.unitCost ?? 0;
       db.run(
-        'INSERT INTO stock_count_lines (stock_count_id, material_id, quantity, unit_cost, value) VALUES (?, ?, ?, ?, ?)',
-        [countId, line.materialId, line.quantity, unitCost, value],
+        'INSERT INTO stock_count_lines (stock_count_id, material_id, quantity, unit_cost, value, currency_id) VALUES (?, ?, ?, ?, ?, ?)',
+        [countId, line.materialId, line.quantity, unitCost, lineTotal(line.quantity, unitCost), price?.currencyId ?? defaultCurrencyId(db)],
       );
     }
-    db.run('UPDATE stock_counts SET total_value = ? WHERE id = ?', [total, countId]);
     return countId;
   });
-  return requireRow(db.get<StockCountSummary>(`${SUMMARY_SQL} WHERE c.id = ?`, [id]), msg('This stock count'));
+  return readSummary(db, id);
 }
 
 export function deleteStockCount(db: AppDatabase, id: number): void {

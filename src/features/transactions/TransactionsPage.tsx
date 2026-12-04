@@ -1,5 +1,6 @@
 import { PAYMENT_METHODS, paymentMethodLabel, type PaymentMethod } from '@shared/constants';
-import type { Direction, OpenBill, PaymentKind } from '@shared/types';
+import { sumByCurrency } from '@shared/money';
+import type { CurrencyReport, Direction, OpenBill, PaymentKind } from '@shared/types';
 import { AlertTriangle, ArrowDownLeft, ArrowUpRight, Download, FileClock, HandCoins, Plus, Scale, Wallet } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { NavigateFunction } from 'react-router-dom';
@@ -11,14 +12,20 @@ import { EmptyState, ErrorState, LoadingBlock } from '@/components/ui/Feedback';
 import { Select } from '@/components/ui/Form';
 import { api } from '@/lib/api';
 import { cn } from '@/lib/cn';
+import { useCompactMoney, useCurrencies, useMoney } from '@/lib/currencies';
 import { useDebounced, useQuery, useSessionState, useTab } from '@/lib/hooks';
 import { GROUP_WORDS, useFormat, useT } from '@/lib/i18n';
-import { useCompactMoney, useMoney } from '@/lib/settings';
 import { useActions } from '../actions/ActionsProvider';
 import { ContactCell } from '../shared/contact';
+import { CurrencyTabs } from '../shared/currency';
 import { LedgerTable, centsToNumber, useCsvExport } from '../shared/tables';
 
 type Tab = 'ledger' | 'bills';
+
+/** The currencies a report can be switched to; also the one it is in, when that one has no records in the period. */
+function currencyChoices(report: CurrencyReport): number[] {
+  return report.currencies.includes(report.currencyId) ? report.currencies : [...report.currencies, report.currencyId];
+}
 
 /**
  * Opens Transactions → All payments showing only the other income (in) or the other expenses (out) of a period,
@@ -41,8 +48,8 @@ export function showOtherPayments(navigate: NavigateFunction, direction: Directi
 }
 
 export function TransactionsPage() {
-  const money = useMoney();
-  const compact = useCompactMoney();
+  const formatMoney = useMoney();
+  const compactMoney = useCompactMoney();
   const t = useT();
   const f = useFormat();
   const actions = useActions();
@@ -55,11 +62,16 @@ export function TransactionsPage() {
   }, [tab]);
   const [range, setRange] = useDateRange('tx', 'this_month');
   const [group, setGroup] = useSessionState<GroupChoice>('tx:group', 'auto');
+  // The summary is in one currency at a time (amounts in different currencies are never added together).
+  const [currency, setCurrency] = useSessionState<number | null>('tx:currency', null);
   const groupBy = resolveGroupBy(group, range);
   const { data: s, error, loading, reload } = useQuery(
-    () => api('payments.summary', { from: range.from, to: range.to, groupBy }),
-    [range.from, range.to, groupBy],
+    () => api('payments.summary', { from: range.from, to: range.to, groupBy, currencyId: currency }),
+    [range.from, range.to, groupBy, currency],
   );
+  // Every amount of the summary is in its currency.
+  const money = (cents: number) => formatMoney(cents, s?.currencyId);
+  const compact = (cents: number) => compactMoney(cents, s?.currencyId);
 
   const chart = useMemo(
     () => ({
@@ -87,6 +99,7 @@ export function TransactionsPage() {
       <div className="mb-5 flex flex-wrap items-center gap-3">
         <DateRangePicker value={range} onChange={setRange} />
         <GroupBySelect value={group} onChange={setGroup} />
+        {s && <CurrencyTabs value={s.currencyId} currencies={currencyChoices(s)} onChange={setCurrency} />}
       </div>
 
       {error && !s ? (
@@ -262,15 +275,31 @@ function Ledger({ from, to }: { from: string; to: string }) {
   const [page, setPage] = useState(1);
   const q = useDebounced(search);
   const money = useMoney();
+  const { get, defaultId } = useCurrencies();
   const query = useMemo(() => ({ from, to, search: q, direction, kind, method }), [from, to, q, direction, kind, method]);
   useEffect(() => setPage(1), [query]);
   const { data, error, loading, reload } = useQuery(() => api('payments.list', { ...query, page, pageSize: 50 }), [query, page]);
+  // Totals by currency, one line each (0 in the default currency when nothing is found).
+  const totals = data?.totals.length ? data.totals : [{ currencyId: defaultId, moneyIn: 0, moneyOut: 0 }];
 
   const doExport = async () => {
     const all = await api('payments.list', { ...query, page: 1, pageSize: 100000 });
     await exportCsv(
       t('Payments {from} to {to}', { from, to }),
-      [t('Date'), t('In / out'), t('Type'), t('Description'), t('Contact'), t('Company'), t('Service'), t('Method'), t('Amount'), t('Category'), t('Note')],
+      [
+        t('Date'),
+        t('In / out'),
+        t('Type'),
+        t('Description'),
+        t('Contact'),
+        t('Company'),
+        t('Service'),
+        t('Method'),
+        t('Amount'),
+        t('Currency'),
+        t('Category'),
+        t('Note'),
+      ],
       all.rows.map((r) => [
         r.paymentDate,
         r.direction === 'in' ? t('In') : t('Out'),
@@ -281,6 +310,7 @@ function Ledger({ from, to }: { from: string; to: string }) {
         r.serviceName,
         t(paymentMethodLabel(r.method)),
         centsToNumber(r.direction === 'in' ? r.amount : -r.amount),
+        get(r.currencyId)?.code ?? '',
         r.category,
         r.note,
       ]),
@@ -311,8 +341,13 @@ function Ledger({ from, to }: { from: string; to: string }) {
           ))}
         </Select>
         {data && (
-          <span className="ml-2 text-sm text-slate-500">
-            {t('In')} <b className="text-emerald-700">{money(data.totals.moneyIn)}</b> · {t('Out')} <b className="text-rose-700">{money(data.totals.moneyOut)}</b>
+          <span className="ml-2 flex flex-col text-sm text-slate-500">
+            {totals.map((x) => (
+              <span key={x.currencyId}>
+                {t('In')} <b className="text-emerald-700">{money(x.moneyIn, x.currencyId)}</b> · {t('Out')}{' '}
+                <b className="text-rose-700">{money(x.moneyOut, x.currencyId)}</b>
+              </span>
+            ))}
           </span>
         )}
         <Button className="ml-auto" icon={Download} disabled={!data?.total} onClick={() => void doExport()}>
@@ -372,7 +407,9 @@ function BillsTable({ bills, inbound }: { bills: OpenBill[]; inbound: boolean })
               <td className="whitespace-nowrap text-slate-600">{f.date(b.date)}</td>
               <td className="max-w-[16rem]">
                 <div className="truncate font-medium text-slate-900">{b.description}</div>
-                <div className="text-xs text-slate-500">{t('{paid} of {total} paid', { paid: money(b.paid), total: money(b.total) })}</div>
+                <div className="text-xs text-slate-500">
+                  {t('{paid} of {total} paid', { paid: money(b.paid, b.currencyId), total: money(b.total, b.currencyId) })}
+                </div>
               </td>
               <td className="max-w-[12rem]">
                 <ContactCell name={b.contactName} company={b.contactCompany} phone={b.contactPhone} />
@@ -388,7 +425,7 @@ function BillsTable({ bills, inbound }: { bills: OpenBill[]; inbound: boolean })
                   <span className="text-slate-400">—</span>
                 )}
               </td>
-              <td className="num font-semibold text-slate-900">{money(b.balance)}</td>
+              <td className="num font-semibold text-slate-900">{money(b.balance, b.currencyId)}</td>
               <td onClick={(e) => e.stopPropagation()} className="col-actions text-right">
                 <Button size="sm" variant="success" icon={HandCoins} onClick={() => actions.addPayment(b.kind === 'sale' ? { saleId: b.id } : { purchaseId: b.id })}>
                   {inbound ? t('Receive') : t('Pay')}
@@ -404,24 +441,35 @@ function BillsTable({ bills, inbound }: { bills: OpenBill[]; inbound: boolean })
 
 function UnpaidBills() {
   const money = useMoney();
+  const { list: currencies, defaultId } = useCurrencies();
   const t = useT();
   const { data, error, reload } = useQuery(() => api('payments.openBills'), []);
   if (error && !data) return <ErrorState error={error} onRetry={reload} />;
   if (!data) return <LoadingBlock />;
-  const sum = (list: OpenBill[]) => list.reduce((s, b) => s + b.balance, 0);
+  /** What is still owed, added up currency by currency (never across currencies), the default currency first. */
+  const sum = (list: OpenBill[]): string => {
+    const rank = (id: number) => {
+      const i = currencies.findIndex((c) => c.id === id);
+      return i < 0 ? currencies.length : i;
+    };
+    const totals = sumByCurrency(list.map((b) => ({ currencyId: b.currencyId, amount: b.balance }))).sort(
+      (a, b) => rank(a.currencyId) - rank(b.currencyId),
+    );
+    return totals.length ? totals.map((a) => money(a.amount, a.currencyId)).join(' · ') : money(0, defaultId);
+  };
   return (
     // One table under the other at every width: side by side, the amounts and the Pay/Receive buttons did not fit.
     <div className="grid grid-cols-1 gap-5">
       <Card
         title={t('Customers owe you')}
-        subtitle={t('Unpaid sales: {count} · {amount}', { count: data.receivables.length, amount: money(sum(data.receivables)) })}
+        subtitle={t('Unpaid sales: {count} · {amount}', { count: data.receivables.length, amount: sum(data.receivables) })}
         flush
       >
         <BillsTable bills={data.receivables} inbound />
       </Card>
       <Card
         title={t('You owe sellers')}
-        subtitle={t('Unpaid orders: {count} · {amount}', { count: data.payables.length, amount: money(sum(data.payables)) })}
+        subtitle={t('Unpaid orders: {count} · {amount}', { count: data.payables.length, amount: sum(data.payables) })}
         flush
       >
         <BillsTable bills={data.payables} inbound={false} />

@@ -1,7 +1,7 @@
 import { FOOD_COST_BENCHMARK, paymentMethodLabel } from '@shared/constants';
 import type { GroupBy } from '@shared/dates';
 import { msg } from '@shared/i18n';
-import type { AnalysisOverview, CostMethod, RestaurantAnalysis } from '@shared/types';
+import type { AnalysisOverview, CostMethod, CurrencyReport, RestaurantAnalysis } from '@shared/types';
 import {
   BarChart3,
   CalendarDays,
@@ -29,15 +29,22 @@ import { EmptyState, ErrorState, LoadingBlock } from '@/components/ui/Feedback';
 import { SegmentedControl } from '@/components/ui/Form';
 import { api } from '@/lib/api';
 import { cn } from '@/lib/cn';
+import { useCompactMoney, useMoney } from '@/lib/currencies';
 import { useQuery, useSessionState, useTab } from '@/lib/hooks';
 import { GROUP_WORDS, useFormat, useT } from '@/lib/i18n';
-import { useCompactMoney, useMoney } from '@/lib/settings';
 import { StockCountForm } from '../materials/StockForms';
+import { Amounts, CurrencyTabs } from '../shared/currency';
 import { useServiceOptions } from '../shared/pickers';
 import { showOtherPayments } from '../transactions/TransactionsPage';
 
 type Tab = 'overview' | 'services' | 'restaurant';
-type Period = { from: string; to: string; groupBy: GroupBy };
+/** The period of the reports, and their currency (null: the default currency). */
+type Period = { from: string; to: string; groupBy: GroupBy; currencyId: number | null };
+
+/** The currencies a report can be switched to; also the one it is in, when that one has no records in the period. */
+function currencyChoices(report: CurrencyReport): number[] {
+  return report.currencies.includes(report.currencyId) ? report.currencies : [...report.currencies, report.currencyId];
+}
 
 const COST_METHOD_TEXT: Record<CostMethod, string> = {
   usage: msg('Materials recorded on each sale'),
@@ -56,8 +63,13 @@ export function AnalysisPage() {
   const [tab, setTab] = useTab<Tab>('overview');
   const [range, setRange] = useDateRange('analysis', 'this_month');
   const [group, setGroup] = useSessionState<GroupChoice>('analysis:group', 'auto');
+  // Every report is in one currency at a time (amounts in different currencies are never added together).
+  const [currency, setCurrency] = useSessionState<number | null>('analysis:currency', null);
   const groupBy = resolveGroupBy(group, range);
-  const period = useMemo(() => ({ from: range.from, to: range.to, groupBy }), [range.from, range.to, groupBy]);
+  const period = useMemo<Period>(
+    () => ({ from: range.from, to: range.to, groupBy, currencyId: currency }),
+    [range.from, range.to, groupBy, currency],
+  );
   const { data, error, loading, reload } = useQuery(() => api('analysis.overview', period), [period]);
   const { data: services } = useServiceOptions();
   const restaurants = (services ?? []).filter((s) => s.type === 'restaurant');
@@ -68,6 +80,8 @@ export function AnalysisPage() {
       <div className="mb-5 flex flex-wrap items-center gap-3">
         <DateRangePicker value={range} onChange={setRange} />
         <GroupBySelect value={group} onChange={setGroup} />
+        {/* The same currency for the three tabs: they all list the currencies used in the period. */}
+        {data && <CurrencyTabs value={data.currencyId} currencies={currencyChoices(data)} onChange={setCurrency} />}
       </div>
       <Tabs
         className="mb-5"
@@ -134,8 +148,11 @@ function PnlRow({
 }
 
 function OverviewTab({ data }: { data: AnalysisOverview }) {
-  const money = useMoney();
-  const compact = useCompactMoney();
+  const formatMoney = useMoney();
+  const compactMoney = useCompactMoney();
+  // Every amount of the report is in its currency.
+  const money = (cents: number) => formatMoney(cents, data.currencyId);
+  const compact = (cents: number) => compactMoney(cents, data.currencyId);
   const t = useT();
   const f = useFormat();
   const navigate = useNavigate();
@@ -285,8 +302,11 @@ function OverviewTab({ data }: { data: AnalysisOverview }) {
 }
 
 function ServicesTab({ data }: { data: AnalysisOverview }) {
-  const money = useMoney();
-  const compact = useCompactMoney();
+  const formatMoney = useMoney();
+  const compactMoney = useCompactMoney();
+  // Every amount of the report is in its currency.
+  const money = (cents: number) => formatMoney(cents, data.currencyId);
+  const compact = (cents: number) => compactMoney(cents, data.currencyId);
   const t = useT();
   const f = useFormat();
   const navigate = useNavigate();
@@ -386,6 +406,12 @@ function ServicesTab({ data }: { data: AnalysisOverview }) {
         {t('Restaurant services: food cost = opening stock + purchases − closing stock (from your stock counts), or the purchases linked to the restaurant when there are no counts.')}{' '}
         {t('Materials bought for general use ({amount} in this period) are not counted for one service.', { amount: money(data.totals.purchasedUnassigned) })}{' '}
         {t('Other expenses not linked to a service are counted only in the business total.')}
+        {data.currencies.length > 1 && (
+          <>
+            {' '}
+            {t('Materials bought in another currency are counted in the report of that currency.')}
+          </>
+        )}
       </Hint>
     </div>
   );
@@ -430,13 +456,16 @@ function RestaurantTab({ period, restaurants }: { period: Period; restaurants: {
 }
 
 function RestaurantReport({ serviceId, period }: { serviceId: number; period: Period }) {
-  const money = useMoney();
-  const compact = useCompactMoney();
+  const formatMoney = useMoney();
+  const compactMoney = useCompactMoney();
   const t = useT();
   const f = useFormat();
   const navigate = useNavigate();
   const [counting, setCounting] = useState(false);
   const { data: r, error, loading, reload } = useQuery(() => api('analysis.restaurant', { ...period, serviceId }), [period, serviceId]);
+  // Every amount of the report is in its currency.
+  const money = (cents: number) => formatMoney(cents, r?.currencyId);
+  const compact = (cents: number) => compactMoney(cents, r?.currencyId);
 
   const salesChart = useMemo(
     () => ({
@@ -622,7 +651,6 @@ function CalcRow({ label, value, sign, strong }: { label: string; value: string;
 }
 
 function StockCountList({ r, onNew }: { r: RestaurantAnalysis; onNew: () => void }) {
-  const money = useMoney();
   const t = useT();
   const f = useFormat();
   return (
@@ -654,7 +682,10 @@ function StockCountList({ r, onNew }: { r: RestaurantAnalysis; onNew: () => void
                 <td className="whitespace-nowrap font-medium text-slate-900">{f.date(c.countDate)}</td>
                 <td className="text-slate-500">{c.notes ?? ''}</td>
                 <td className="num">{c.lineCount}</td>
-                <td className="num font-medium">{money(c.totalValue)}</td>
+                <td className="num font-medium">
+                  {/* Each material at its price, in the currency it was bought in: one line per currency. */}
+                  <Amounts amounts={c.values} />
+                </td>
               </tr>
             ))}
           </tbody>

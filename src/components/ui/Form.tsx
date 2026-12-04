@@ -20,8 +20,8 @@ import {
   type TextareaHTMLAttributes,
 } from 'react';
 import { cn } from '@/lib/cn';
+import { useCurrencies } from '@/lib/currencies';
 import { useT } from '@/lib/i18n';
-import { useMoneyFormat } from '@/lib/settings';
 
 interface FieldProps {
   label?: ReactNode;
@@ -96,14 +96,16 @@ type MoneyInputProps = Omit<InputHTMLAttributes<HTMLInputElement>, 'value' | 'on
   value: string;
   onChange: (value: string) => void;
   invalid?: boolean;
+  /** The currency of the amount (its symbol is shown inside the box). */
+  currencyId: number | null | undefined;
 };
 
-/** Text box for an amount of money with the currency symbol shown inside. */
+/** Text box for an amount of money with the symbol of its currency shown inside. */
 export const MoneyInput = forwardRef<HTMLInputElement, MoneyInputProps>(function MoneyInput(
-  { value, onChange, invalid, className, ...rest },
+  { value, onChange, invalid, className, currencyId, ...rest },
   ref,
 ) {
-  const fmt = useMoneyFormat();
+  const fmt = useCurrencies().format(currencyId);
   const symbol = fmt.currencySymbol;
   const before = fmt.currencyPosition === 'before';
   const pad = `calc(0.85rem + ${Math.max(symbol.length, 1) * 0.62}em)`;

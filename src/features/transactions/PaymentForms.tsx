@@ -9,9 +9,10 @@ import { LoadingBlock, useConfirm, useToast } from '@/components/ui/Feedback';
 import { Field, Input, MoneyInput, PaymentMethodPicker, SegmentedControl, Select, Suggestions } from '@/components/ui/Form';
 import { CancelButton, Modal } from '@/components/ui/Overlay';
 import { api, errorMessage } from '@/lib/api';
+import { useCurrencies, useMoney } from '@/lib/currencies';
 import { useFormat, useT } from '@/lib/i18n';
-import { useMoney, useSettings } from '@/lib/settings';
 import { contactLabel } from '../shared/contact';
+import { MoneyCurrencyInput } from '../shared/currency';
 import { FormError, useSubmit } from '../shared/forms';
 import { ContactPicker, useServiceOptions } from '../shared/pickers';
 
@@ -27,6 +28,8 @@ interface Bill {
   total: number;
   paid: number;
   method: PaymentMethod;
+  /** The currency of the sale or order: its total, what was paid and every payment of it are in this currency. */
+  currencyId: number;
 }
 
 /** Record (or correct) a payment for a sale or a material order. */
@@ -42,9 +45,9 @@ export function BillPaymentForm({
   payment?: Payment | null;
 }) {
   const money = useMoney();
+  const { format } = useCurrencies();
   const t = useT();
   const f = useFormat();
-  const { settings } = useSettings();
   const [bill, setBill] = useState<Bill | null>(null);
   const [form, setForm] = useState({ amount: '', date: todayLocal(), method: 'cash' as PaymentMethod, note: '' });
   const initial = useRef(form);
@@ -66,11 +69,20 @@ export function BillPaymentForm({
           total: s.total,
           paid: s.paid,
           method: s.paymentMethod,
+          currencyId: s.currencyId,
         };
       }
       if (purchaseId) {
         const p = await api('purchases.get', purchaseId);
-        return { title: `${p.materialName} (${p.quantity} ${p.unit})`, who: contactLabel(p.supplierName, p.supplierCompany), date: p.orderDate, total: p.total, paid: p.paid, method: p.paymentMethod };
+        return {
+          title: `${p.materialName} (${p.quantity} ${p.unit})`,
+          who: contactLabel(p.supplierName, p.supplierCompany),
+          date: p.orderDate,
+          total: p.total,
+          paid: p.paid,
+          method: p.paymentMethod,
+          currencyId: p.currencyId,
+        };
       }
       return null;
     };
@@ -78,9 +90,10 @@ export function BillPaymentForm({
       setBill(b);
       if (!b) return;
       const remaining = b.total - b.paid + (payment?.amount ?? 0);
+      const decimals = format(payment?.currencyId ?? b.currencyId).currencyDecimals;
       const start = payment
-        ? { amount: centsToInput(payment.amount, settings.currencyDecimals), date: payment.paymentDate, method: payment.method, note: payment.note ?? '' }
-        : { amount: centsToInput(Math.max(0, remaining), settings.currencyDecimals), date: todayLocal(), method: b.method === 'bill' ? 'bank' : b.method, note: '' };
+        ? { amount: centsToInput(payment.amount, decimals), date: payment.paymentDate, method: payment.method, note: payment.note ?? '' }
+        : { amount: centsToInput(Math.max(0, remaining), decimals), date: todayLocal(), method: b.method === 'bill' ? 'bank' : b.method, note: '' };
       setForm(start);
       initial.current = start;
     });
@@ -89,7 +102,11 @@ export function BillPaymentForm({
 
   const dirty = JSON.stringify(form) !== JSON.stringify(initial.current);
   const isIn = !!saleId;
-  const remaining = bill ? bill.total - bill.paid + (payment?.amount ?? 0) : 0;
+  const own = payment?.amount ?? 0;
+  const remaining = bill ? bill.total - bill.paid + own : 0;
+  // A bill is paid in its own currency (the one of the sale or order).
+  const inBill = (cents: number) => money(cents, bill?.currencyId);
+  const currencyId = payment?.currencyId ?? bill?.currencyId;
 
   const save = async () => {
     const input = {
@@ -145,21 +162,27 @@ export function BillPaymentForm({
             <div className="mt-3 grid grid-cols-3 gap-2 text-sm">
               <div>
                 <div className="text-slate-500">{t('Total')}</div>
-                <div className="font-semibold text-slate-900">{money(bill.total)}</div>
+                <div className="font-semibold text-slate-900">{inBill(bill.total)}</div>
               </div>
               <div>
                 <div className="text-slate-500">{t('Amount paid')}</div>
-                <div className="font-semibold text-slate-900">{money(bill.paid - (payment?.amount ?? 0))}</div>
+                <div className="font-semibold text-slate-900">{inBill(bill.paid - own)}</div>
               </div>
               <div>
                 <div className="text-slate-500">{t('Still owed')}</div>
-                <div className="font-semibold text-rose-700">{money(remaining)}</div>
+                <div className="font-semibold text-rose-700">{inBill(remaining)}</div>
               </div>
             </div>
           </div>
           <div className="grid grid-cols-2 gap-4">
             <Field label={t('Amount')} required error={errors.amount}>
-              <MoneyInput value={form.amount} onChange={(amount) => setForm((x) => ({ ...x, amount }))} invalid={!!errors.amount} data-autofocus />
+              <MoneyInput
+                value={form.amount}
+                onChange={(amount) => setForm((x) => ({ ...x, amount }))}
+                invalid={!!errors.amount}
+                currencyId={currencyId}
+                data-autofocus
+              />
             </Field>
             <Field label={t('Date')} required error={errors.paymentDate}>
               <Input type="date" value={form.date} onChange={(e) => setForm((x) => ({ ...x, date: e.target.value }))} />
@@ -190,10 +213,10 @@ export function OtherTransactionForm({
   direction?: Direction;
   payment?: Payment | null;
 }) {
-  const { settings } = useSettings();
   const t = useT();
   const f = useFormat();
   const money = useMoney();
+  const { defaultId, format } = useCurrencies();
   const confirm = useConfirm();
   const toast = useToast();
   const [deleting, setDeleting] = useState(false);
@@ -202,6 +225,8 @@ export function OtherTransactionForm({
     direction: initialDirection,
     date: todayLocal(),
     amount: '',
+    // A new entry starts in the default currency; the user can pick another one.
+    currencyId: defaultId,
     category: '',
     method: 'cash' as PaymentMethod,
     serviceId: null as number | null,
@@ -219,7 +244,8 @@ export function OtherTransactionForm({
       ? {
           direction: payment.direction,
           date: payment.paymentDate,
-          amount: centsToInput(payment.amount, settings.currencyDecimals),
+          amount: centsToInput(payment.amount, format(payment.currencyId).currencyDecimals),
+          currencyId: payment.currencyId,
           category: payment.category ?? '',
           method: payment.method,
           serviceId: payment.serviceId,
@@ -241,6 +267,7 @@ export function OtherTransactionForm({
       direction: form.direction,
       paymentDate: form.date,
       amount: parseMoney(form.amount) ?? (undefined as unknown as number),
+      currencyId: form.currencyId,
       method: form.method,
       category: form.category || null,
       serviceId: form.serviceId,
@@ -258,7 +285,10 @@ export function OtherTransactionForm({
     if (!payment) return;
     const ok = await confirm({
       title: t('Delete this payment?'),
-      message: t('{amount} on {date} will be removed from your records.', { amount: money(payment.amount), date: f.date(payment.paymentDate) }),
+      message: t('{amount} on {date} will be removed from your records.', {
+        amount: money(payment.amount, payment.currencyId),
+        date: f.date(payment.paymentDate),
+      }),
       confirmText: t('Delete payment'),
     });
     if (!ok) return;
@@ -315,9 +345,17 @@ export function OtherTransactionForm({
             ]}
           />
         )}
-        <div className="grid grid-cols-2 gap-4">
-          <Field label={t('Amount')} required error={errors.amount}>
-            <MoneyInput value={form.amount} onChange={(amount) => set({ amount })} invalid={!!errors.amount} data-autofocus />
+        {/* The amount shares its box with the currency list, so it gets the wider column. */}
+        <div className="grid grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)] gap-4">
+          <Field label={t('Amount')} required error={errors.amount ?? errors.currencyId}>
+            <MoneyCurrencyInput
+              value={form.amount}
+              onChange={(amount) => set({ amount })}
+              currencyId={form.currencyId}
+              onCurrencyChange={(currencyId) => set({ currencyId })}
+              invalid={!!errors.amount}
+              autoFocus
+            />
           </Field>
           <Field label={t('Date')} required error={errors.paymentDate}>
             <Input type="date" value={form.date} onChange={(e) => set({ date: e.target.value })} />

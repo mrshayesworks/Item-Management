@@ -34,7 +34,12 @@ Installing the program, moving it to a new computer and other technical topics a
 
 Double-click the **Item Management** icon on the Desktop. You can also find it in the Start menu.
 
-The first time, the program asks for your language, your business name and your currency. See
+The program asks for your **user name** and **password**. The first time, they are **admin** and
+**admin123**. After you log in, choose your own password (or keep admin123 for now). Change it any
+time in **Settings & backup → Login**. Click **Log out** at the bottom left when you leave the
+computer.
+
+The first time, the program also asks for your language, your business name and your currency. See
 [INSTALL.md → First start](INSTALL.md#3-first-start).
 
 ---
@@ -56,7 +61,7 @@ The menu on the left is always there:
 | **Transactions** | All money in and out, unpaid bills, rent, salaries and other costs. |
 | **Analysis** | Profit by day, week, month or year. |
 | **Help & guide** | Short instructions, in your language. |
-| **Settings & backup** | Language, business name, text size, backups. |
+| **Settings & backup** | Language, business name, phone and address, currencies, text size, backups. |
 
 ---
 
@@ -100,12 +105,29 @@ see at once whom to call.
 ![New sale](images/new-sale.png)
 
 1. Click **New sale** (top left).
-2. Choose the service. The usual price and the materials are filled in for you.
-3. Change the quantity, the price or the materials if needed.
+2. Choose the service. The usual price, its currency and the materials are filled in for you.
+3. Change the quantity, the price or the materials if needed. To sell in another currency, choose
+   it next to the price (see [4.5](#45-several-currencies)).
 4. Choose the buyer, or type a new name.
 5. **Has the customer paid?** Choose **Paid in full**, **Paid a part** or **Pay later**.
    For "Pay later", write the pay-by date: the program reminds you when it is late.
 6. Click **Save sale**.
+
+Under each material, the program shows how much is **in stock**: what you bought minus what your
+sales used (or your last stock count). A sale cannot use more than you have. For example, if you
+bought 2 kg of beef and the sale needs 5 kg, the line turns red.
+
+When you click **Save sale**, the program asks what to do with the missing 3 kg:
+
+- **Add them to the last order** (the order of 2 kg becomes 5 kg, at the same price). What you
+  already paid stays paid; the rest is owed to the seller and appears in **Unpaid bills**.
+- **Record a new order**, for example when you bought them at another price or from another
+  seller. Write the price, the seller and whether you paid.
+
+The order and the sale are then saved together. Or click **Go back** and lower the quantity.
+
+If you change or delete an order whose material was already used in sales, the program asks you to
+confirm, because the stock would go below zero.
 
 The program calculates the profit with the price of each material on the day of the sale.
 If you enter the same sale twice by mistake, the program asks if it is a double entry.
@@ -125,7 +147,8 @@ You do not choose a buyer or materials for restaurant sales.
 
 1. Click **New material order** (top left).
 2. Choose the material, or type a new name.
-3. Write the quantity and the price per unit. The total is calculated for you.
+3. Write the quantity and the price per unit, and choose the currency you paid in next to the
+   price. The total is calculated for you.
 4. **Used for:** choose your restaurant if the material is food for the restaurant. This makes the
    restaurant food cost correct.
 5. Choose the seller and the payment method.
@@ -151,6 +174,59 @@ service, choose it in **For which service?** so it counts in the profit of that 
 
 In **Analysis → Overview**, you can also click **Other expenses** (or **Other income**) in the
 profit and loss to see the list for the chosen period.
+
+### 4.5 Several currencies
+
+You can buy and sell in several currencies, for example rubles and yen. **Each material order,
+service, sale and payment keeps its own currency.** There are **no exchange rates**: the program
+never changes an amount into another currency, and never adds amounts of different currencies
+together.
+
+**Add a currency (once):** open **Settings & backup → Currencies** and click **Add a currency**.
+Click one of the common currencies (₽ RUB, ¥ JPY, $ USD…) or write its code and symbol. You can
+also choose **+ Add a currency…** in any currency list. The **default currency** is chosen first
+in new records; change it with **Make default**.
+
+**How the currency is chosen:**
+
+| Record | Its currency |
+|---|---|
+| **Material order** | The currency you paid in. The next order of the same material starts in the same currency. |
+| **Service** | The currency of its usual price (when you add a service with materials, the currency of those materials is offered). |
+| **Sale** | The currency of its service. You can choose another one next to the price: then type the price in that currency (the usual price cannot be converted). |
+| **Payment** | Always the currency of its sale or order. |
+
+**Example:** you buy wax in rubles (150 ₽ a jar). Your "Polish" service costs 500 ₽. A new sale of
+"Polish" is in rubles: 500 ₽, material cost 150 ₽, profit 350 ₽.
+
+**Materials bought in another currency:** if a sale in dollars uses wax bought in rubles, the
+wax keeps its cost in rubles. It is shown apart (−150 ₽) and not taken from the profit in dollars.
+
+**Totals and reports by currency:**
+- Lists show every line in its own currency. Totals at the top show one line per currency.
+- **Home**, **Transactions** and **Analysis** show each currency separately. When you use more
+  than one currency, click the currency buttons at the top of a report to switch (for example
+  **$ USD** / **₽ RUB**).
+- In **Analysis**, the profit in rubles is: sales in rubles − materials bought in rubles.
+- **Export to Excel** has a **Currency** column.
+
+**Change the currency of a record:** open it and choose another currency. Its payments change
+with it (the numbers stay the same). Use this to correct a mistake.
+
+### 4.6 Receipts: print or save as PDF
+
+Every sale has a **receipt** for the customer.
+
+1. Click the sale in the list (or the printer button at the end of its line).
+2. Click **Receipt (print or PDF)**. The receipt is shown: your business name, phone and address,
+   the receipt number and date, the buyer, what was sold, the total, what was paid and what is
+   still owed, in the currency of the sale.
+3. Click **Save as PDF** to keep it as a file or send it to the customer (by e-mail or messenger),
+   or **Print** to print it on paper.
+
+- Fill in your business **name, phone and address** once in **Settings & backup → Business**.
+- Costs and profit are never printed. The notes of the sale are printed only if you turn on
+  **Show the notes on the receipt**.
 
 ---
 
@@ -201,7 +277,8 @@ Count on the same day every week or every month.
 
 1. Open **Analysis**.
 2. At the top, choose the period (this month, last month, this year…) and **Day**, **Week**,
-   **Month** or **Year**.
+   **Month** or **Year**. If you use several currencies, choose the currency too: each currency
+   has its own report.
 3. Choose a tab:
    - **Overview:** money earned and spent for the whole business.
    - **By service:** the profit of each service.
@@ -238,6 +315,8 @@ Click **Table** above any chart to see the exact numbers.
 ## 10. Excel and printing
 
 - Click **Export to Excel** above a list and choose where to save the file. It opens in Excel.
+  Each line keeps its currency in the **Currency** column.
+- The receipt of every sale can be printed or saved as PDF: see [4.6](#46-receipts-print-or-save-as-pdf).
 - The guide inside the program (**Help & guide**) has the buttons **Print** and **Save as PDF**.
 
 ---
@@ -268,3 +347,6 @@ Click **Table** above any chart to see the exact numbers.
 | **Overdue** | The pay-by date has passed and the bill is not paid. |
 | **Stock count** | Counting what is left in the kitchen or the store room. |
 | **Backup** | A copy of all your data, to bring it back if something goes wrong. |
+| **Currency** | The money of a record (dollars, rubles, yen…). Each order, service, sale and payment keeps its own. |
+| **Default currency** | The currency chosen first in new records. Change it in Settings & backup → Currencies. |
+| **Receipt** | The paper (or PDF file) for the customer: what was sold, the total and what was paid. |

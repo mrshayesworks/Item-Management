@@ -44,6 +44,16 @@ export function notifyDataChanged(): void {
   listeners.forEach((l) => l());
 }
 
+// ---- "logged out" notifications: the main process refused an action because nobody is logged in.
+const loggedOutListeners = new Set<() => void>();
+
+export function onLoggedOut(listener: () => void): () => void {
+  loggedOutListeners.add(listener);
+  return () => {
+    loggedOutListeners.delete(listener);
+  };
+}
+
 /** Calls an operation in the main process (fully typed). */
 export async function api<M extends ApiMethod>(method: M, ...args: ApiArgs<M>): Promise<Awaited<ApiResult<M>>> {
   const bridge = window.itemApi;
@@ -51,7 +61,10 @@ export async function api<M extends ApiMethod>(method: M, ...args: ApiArgs<M>): 
     throw new ApiError({ code: 'INTERNAL', message: 'This screen only works inside the Item-Management program.' });
   }
   const response = await bridge.call(method, args[0]);
-  if (!response.ok) throw new ApiError(response.error);
+  if (!response.ok) {
+    if (response.error.code === 'NOT_LOGGED_IN') loggedOutListeners.forEach((l) => l());
+    throw new ApiError(response.error);
+  }
   if (isMutation(method)) notifyDataChanged();
   return response.data as Awaited<ApiResult<M>>;
 }

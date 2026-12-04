@@ -4,9 +4,9 @@ import { useMemo, useState } from 'react';
 import { Combobox } from '@/components/ui/Combobox';
 import { Badge, TypeBadge } from '@/components/ui/Display';
 import { api } from '@/lib/api';
+import { useMoney } from '@/lib/currencies';
 import { useQuery } from '@/lib/hooks';
 import { useT } from '@/lib/i18n';
-import { useMoney } from '@/lib/settings';
 import { ContactForm } from '../contacts/ContactForm';
 
 export function useContactOptions() {
@@ -101,8 +101,8 @@ export function ServicePicker({
             s.type === 'restaurant'
               ? t('Restaurant sales (no buyer or materials per sale)')
               : s.unit
-                ? t('Price {price} per {unit}', { price: money(s.defaultPrice), unit: s.unit })
-                : t('Price {price}', { price: money(s.defaultPrice) }),
+                ? t('Price {price} per {unit}', { price: money(s.defaultPrice, s.currencyId), unit: s.unit })
+                : t('Price {price}', { price: money(s.defaultPrice, s.currencyId) }),
           badge: <TypeBadge type={s.type} />,
         })),
     [data, money, value, t],

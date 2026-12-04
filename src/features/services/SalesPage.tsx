@@ -11,9 +11,10 @@ import { Select, Switch } from '@/components/ui/Form';
 import { api, errorMessage } from '@/lib/api';
 import { cn } from '@/lib/cn';
 import { useDebounced, useNewParam, useQuery, useSessionState, useTab } from '@/lib/hooks';
+import { useCurrencies, useMoney } from '@/lib/currencies';
 import { useFormat, useT } from '@/lib/i18n';
-import { useMoney } from '@/lib/settings';
 import { useActions } from '../actions/ActionsProvider';
+import { Amounts } from '../shared/currency';
 import { useServiceOptions } from '../shared/pickers';
 import { SalesTable, centsToNumber, useCsvExport } from '../shared/tables';
 import { ServiceForm } from './ServiceForm';
@@ -74,6 +75,7 @@ export function SalesPage() {
 
 function SalesHistory() {
   const money = useMoney();
+  const { get: getCurrency } = useCurrencies();
   const t = useT();
   const f = useFormat();
   const actions = useActions();
@@ -109,11 +111,14 @@ function SalesHistory() {
         t('Buyer'),
         t('Company'),
         t('Quantity'),
+        // Every amount of a row is in the currency of its sale.
+        t('Currency'),
         t('Price per unit'),
         t('Discount'),
         t('Total'),
         t('Material cost'),
         t('Profit'),
+        t('Materials in other currencies'),
         t('Received'),
         t('Still owed'),
         t('Status'),
@@ -129,11 +134,13 @@ function SalesHistory() {
         s.buyerName,
         s.buyerCompany,
         s.quantity,
+        getCurrency(s.currencyId)?.code ?? null,
         centsToNumber(s.unitPrice),
         centsToNumber(s.discount),
         centsToNumber(s.total),
         s.serviceType === 'normal' ? centsToNumber(s.materialCost) : null,
         s.serviceType === 'normal' ? centsToNumber(s.profit) : null,
+        s.otherCosts.length ? s.otherCosts.map((c) => money(c.amount, c.currencyId)).join('; ') : null,
         centsToNumber(s.paid),
         centsToNumber(s.balance),
         statusText(s),
@@ -144,7 +151,15 @@ function SalesHistory() {
     );
   };
 
+  // Totals by currency: amounts in different currencies are never added together.
   const summary = data?.summary;
+  const list = (pick: (x: NonNullable<typeof summary>[number]) => number) =>
+    (summary ?? []).map((x) => ({ currencyId: x.currencyId, amount: pick(x) }));
+  const listText = (pick: (x: NonNullable<typeof summary>[number]) => number) =>
+    list(pick)
+      .map((a) => money(a.amount, a.currencyId))
+      .join(' · ');
+  const owed = list((x) => x.balance).filter((a) => a.amount !== 0);
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-center gap-2">
@@ -179,26 +194,31 @@ function SalesHistory() {
       </div>
 
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <StatCard label={t('Sales')} value={summary ? summary.count : '—'} sub={`${f.date(range.from)} – ${f.date(range.to)}`} icon={ReceiptText} />
+        <StatCard
+          label={t('Sales')}
+          value={summary ? summary.reduce((n, x) => n + x.count, 0) : '—'}
+          sub={`${f.date(range.from)} – ${f.date(range.to)}`}
+          icon={ReceiptText}
+        />
         <StatCard
           label={t('Revenue')}
-          value={summary ? money(summary.total) : '—'}
-          sub={summary ? t('{amount} received', { amount: money(summary.paid) }) : undefined}
+          value={summary ? <Amounts amounts={list((x) => x.total)} /> : '—'}
+          sub={summary?.length ? t('{amount} received', { amount: listText((x) => x.paid) }) : undefined}
           tone="green"
           icon={Coins}
         />
         <StatCard
           label={t('Profit (normal services)')}
-          value={summary ? money(summary.profit) : '—'}
-          sub={summary ? t('after {amount} of materials', { amount: money(summary.materialCost) }) : undefined}
+          value={summary ? <Amounts amounts={list((x) => x.profit)} /> : '—'}
+          sub={summary?.length ? t('after {amount} of materials', { amount: listText((x) => x.materialCost) }) : undefined}
           tone="sky"
           icon={Wrench}
         />
         <StatCard
           label={t('Still to receive')}
-          value={summary ? money(summary.balance) : '—'}
+          value={summary ? <Amounts amounts={owed} /> : '—'}
           sub={t('from these sales')}
-          tone={summary?.balance ? 'red' : 'slate'}
+          tone={owed.length ? 'red' : 'slate'}
           icon={Clock}
         />
       </div>
@@ -314,13 +334,15 @@ function ServicesCatalog({ onEdit, onNew }: { onEdit: (id: number) => void; onNe
                 <div>
                   <div className="text-xs text-slate-500">{t('Price')}</div>
                   <div className="font-semibold text-slate-900">
-                    {s.defaultPrice ? money(s.defaultPrice) : '—'}
+                    {s.defaultPrice ? money(s.defaultPrice, s.currencyId) : '—'}
                     {s.unit && s.defaultPrice ? <span className="font-normal text-slate-500"> / {s.unit}</span> : null}
                   </div>
                 </div>
                 <div>
                   <div className="text-xs text-slate-500">{t('This month')}</div>
-                  <div className="font-semibold text-slate-900">{money(s.monthRevenue)}</div>
+                  <div className="font-semibold text-slate-900">
+                    <Amounts amounts={s.monthRevenue} empty={money(0, s.currencyId)} />
+                  </div>
                 </div>
                 <div>
                   <div className="text-xs text-slate-500">{t('Sales (all time)')}</div>

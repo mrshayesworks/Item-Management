@@ -1,5 +1,6 @@
 import { roundQty } from '../../shared/money';
 import type {
+  CurrencyAmount,
   Material,
   MaterialCreateInput,
   MaterialDetail,
@@ -9,65 +10,64 @@ import type {
   MaterialPrice,
   MaterialQuery,
   MaterialUsage,
+  PriceAt,
   PriceInput,
 } from '../../shared/types';
 import type { AppDatabase } from '../db/database';
 import { AppError, Validator, Where, msg, normalizeKey, nowIso, requireRow, tr } from './common';
-import { insertPurchase, listPurchases, validatePurchaseFields } from './purchases';
+import { sortAmounts, validCurrency } from './currencies';
+import { LAST_COUNT_JOIN, STOCK_QTY } from './inventory';
+import { insertPurchase, listPurchases, materialCurrency, validatePurchaseFields } from './purchases';
 
-const CURRENT_PRICE = (alias: string, offset = 0) =>
-  `(SELECT mp.unit_cost FROM material_prices mp WHERE mp.material_id = ${alias}.id
-    ORDER BY mp.effective_date DESC, mp.id DESC LIMIT 1${offset ? ` OFFSET ${offset}` : ''})`;
+/** The latest price of a material (offset 1: the one before), as a join on material_prices. */
+const PRICE_JOIN = (alias: string, materialAlias: string, offset = 0) => `
+LEFT JOIN material_prices ${alias} ON ${alias}.id = (
+  SELECT mp.id FROM material_prices mp WHERE mp.material_id = ${materialAlias}.id
+  ORDER BY mp.effective_date DESC, mp.id DESC LIMIT 1${offset ? ` OFFSET ${offset}` : ''})`;
 
 const MATERIAL_SQL = `
 SELECT m.id, m.name, m.unit, m.category, m.default_supplier_id AS defaultSupplierId, m.default_service_id AS defaultServiceId,
   m.notes, m.created_at AS createdAt, m.updated_at AS updatedAt,
   sup.name AS supplierName, sup.company AS supplierCompany, sup.phone AS supplierPhone, sv.name AS serviceName, sv.type AS serviceType,
-  ${CURRENT_PRICE('m')} AS currentPrice,
-  (SELECT mp.effective_date FROM material_prices mp WHERE mp.material_id = m.id
-    ORDER BY mp.effective_date DESC, mp.id DESC LIMIT 1) AS priceDate,
-  ${CURRENT_PRICE('m', 1)} AS previousPrice,
-  COALESCE(pu.qty, 0) AS purchasedQty, COALESCE(pu.total, 0) AS purchasesTotal, COALESCE(pu.unpaid, 0) AS unpaidTotal,
-  COALESCE(pu.cnt, 0) AS ordersCount, pu.last_date AS lastOrderDate,
+  cp.unit_cost AS currentPrice, cp.currency_id AS currencyId, cp.effective_date AS priceDate,
+  pp.unit_cost AS previousPrice, pp.currency_id AS previousCurrencyId,
+  COALESCE(pu.qty, 0) AS purchasedQty, COALESCE(pu.cnt, 0) AS ordersCount, pu.last_date AS lastOrderDate,
   COALESCE(us.qty, 0) AS usedQty,
-  lc.qty AS lastCountQty, lc.count_date AS lastCountDate,
-  (SELECT COALESCE(SUM(p2.quantity), 0) FROM purchases p2
-    WHERE p2.material_id = m.id AND lc.count_date IS NOT NULL AND p2.order_date > lc.count_date) AS purchasedSinceCount,
-  (SELECT COALESCE(SUM(sm2.quantity), 0) FROM sale_materials sm2 JOIN sales s2 ON s2.id = sm2.sale_id
-    WHERE sm2.material_id = m.id AND lc.count_date IS NOT NULL AND s2.sale_date > lc.count_date) AS usedSinceCount
+  lc.count_date AS lastCountDate,
+  ${STOCK_QTY} AS stockQty
 FROM materials m
 LEFT JOIN contacts sup ON sup.id = m.default_supplier_id
 LEFT JOIN services sv ON sv.id = m.default_service_id
 LEFT JOIN (
-  SELECT material_id, SUM(quantity) AS qty, SUM(total) AS total, SUM(MAX(total - paid, 0)) AS unpaid,
-    COUNT(*) AS cnt, MAX(order_date) AS last_date
-  FROM purchases_v GROUP BY material_id
+  SELECT material_id, SUM(quantity) AS qty, COUNT(*) AS cnt, MAX(order_date) AS last_date FROM purchases GROUP BY material_id
 ) pu ON pu.material_id = m.id
 LEFT JOIN (SELECT material_id, SUM(quantity) AS qty FROM sale_materials GROUP BY material_id) us ON us.material_id = m.id
-LEFT JOIN (
-  SELECT l.material_id, l.quantity AS qty, c.count_date
-  FROM stock_count_lines l JOIN stock_counts c ON c.id = l.stock_count_id
-  WHERE NOT EXISTS (
-    SELECT 1 FROM stock_count_lines l2 JOIN stock_counts c2 ON c2.id = l2.stock_count_id
-    WHERE l2.material_id = l.material_id
-      AND (c2.count_date > c.count_date OR (c2.count_date = c.count_date AND c2.id > c.id))
-  )
-) lc ON lc.material_id = m.id`;
+${PRICE_JOIN('cp', 'm')}
+${PRICE_JOIN('pp', 'm', 1)}
+${LAST_COUNT_JOIN}`;
 
-type MaterialRow = Omit<MaterialListItem, 'stockQty'> & {
-  lastCountQty: number | null;
-  purchasedSinceCount: number;
-  usedSinceCount: number;
-};
+type MaterialRow = Omit<MaterialListItem, 'purchasesTotal' | 'unpaidTotal'>;
 
-function mapMaterial(row: MaterialRow): MaterialListItem {
-  const { lastCountQty, purchasedSinceCount, usedSinceCount, ...rest } = row;
-  // Estimated stock: last physical count + bought since − used since (or bought − used when never counted).
-  const stockQty =
-    row.lastCountDate !== null && lastCountQty !== null
-      ? roundQty(lastCountQty + purchasedSinceCount - usedSinceCount)
-      : roundQty(row.purchasedQty - row.usedQty);
-  return { ...rest, stockQty };
+/** What was spent on orders of each material, and what is still unpaid, by currency. */
+function orderTotals(db: AppDatabase, materialId?: number): Map<number, { total: CurrencyAmount[]; unpaid: CurrencyAmount[] }> {
+  const rows = db.all<{ materialId: number; currencyId: number; total: number; unpaid: number }>(
+    `SELECT material_id AS materialId, currency_id AS currencyId, SUM(total) AS total, SUM(MAX(total - paid, 0)) AS unpaid
+     FROM purchases_v ${materialId ? 'WHERE material_id = ?' : ''} GROUP BY material_id, currency_id`,
+    materialId ? [materialId] : [],
+  );
+  const out = new Map<number, { total: CurrencyAmount[]; unpaid: CurrencyAmount[] }>();
+  for (const r of sortAmounts(db, rows)) {
+    let entry = out.get(r.materialId);
+    if (!entry) out.set(r.materialId, (entry = { total: [], unpaid: [] }));
+    if (r.total) entry.total.push({ currencyId: r.currencyId, amount: r.total });
+    if (r.unpaid) entry.unpaid.push({ currencyId: r.currencyId, amount: r.unpaid });
+  }
+  return out;
+}
+
+function mapMaterial(row: MaterialRow, totals: Map<number, { total: CurrencyAmount[]; unpaid: CurrencyAmount[] }>): MaterialListItem {
+  const t = totals.get(row.id);
+  return { ...row, stockQty: roundQty(row.stockQty), purchasesTotal: t?.total ?? [], unpaidTotal: t?.unpaid ?? [] };
 }
 
 export function listMaterials(db: AppDatabase, q: MaterialQuery = {}): MaterialListItem[] {
@@ -75,15 +75,18 @@ export function listMaterials(db: AppDatabase, q: MaterialQuery = {}): MaterialL
   if (q.category) where.add('m.category = ?', q.category);
   if (q.serviceId) where.add('m.default_service_id = ?', q.serviceId);
   where.search(['m.name', 'm.category', 'm.notes', 'm.unit', 'sup.name', 'sup.company', 'sv.name'], q.search);
-  return db.all<MaterialRow>(`${MATERIAL_SQL} ${where} ORDER BY m.name COLLATE NOCASE`, where.params).map(mapMaterial);
+  const totals = orderTotals(db);
+  return db.all<MaterialRow>(`${MATERIAL_SQL} ${where} ORDER BY m.name COLLATE NOCASE`, where.params).map((r) => mapMaterial(r, totals));
 }
 
 export function materialOptions(db: AppDatabase): MaterialOption[] {
-  return db.all<MaterialOption>(
-    `SELECT m.id, m.name, m.unit, m.category, m.default_supplier_id AS defaultSupplierId,
-       m.default_service_id AS defaultServiceId, ${CURRENT_PRICE('m')} AS currentPrice
-     FROM materials m ORDER BY m.name COLLATE NOCASE`,
-  );
+  return db
+    .all<MaterialOption>(
+      `SELECT m.id, m.name, m.unit, m.category, m.default_supplier_id AS defaultSupplierId,
+         m.default_service_id AS defaultServiceId, cp.unit_cost AS currentPrice, cp.currency_id AS currencyId, ${STOCK_QTY} AS stockQty
+       FROM materials m ${PRICE_JOIN('cp', 'm')} ${LAST_COUNT_JOIN} ORDER BY m.name COLLATE NOCASE`,
+    )
+    .map((m) => ({ ...m, stockQty: roundQty(m.stockQty) }));
 }
 
 export function materialCategories(db: AppDatabase): string[] {
@@ -114,14 +117,14 @@ function readMaterial(db: AppDatabase, id: number): Material {
 export function getMaterial(db: AppDatabase, id: number): MaterialDetail {
   const row = requireRow(db.get<MaterialRow>(`${MATERIAL_SQL} WHERE m.id = ?`, [id]), msg('This material'));
   const prices = db.all<MaterialPrice>(
-    `SELECT id, material_id AS materialId, effective_date AS effectiveDate, unit_cost AS unitCost, source,
+    `SELECT id, material_id AS materialId, effective_date AS effectiveDate, unit_cost AS unitCost, currency_id AS currencyId, source,
        purchase_id AS purchaseId, note, created_at AS createdAt
      FROM material_prices WHERE material_id = ? ORDER BY effective_date DESC, id DESC`,
     [id],
   );
   const usage = db.all<MaterialUsage>(
     `SELECT sm.sale_id AS saleId, s.sale_date AS saleDate, sv.name AS serviceName, s.description, b.name AS buyerName,
-       sm.quantity, sm.unit_cost AS unitCost, sm.total_cost AS totalCost
+       sm.quantity, sm.unit_cost AS unitCost, sm.total_cost AS totalCost, sm.currency_id AS currencyId
      FROM sale_materials sm
      JOIN sales s ON s.id = sm.sale_id
      JOIN services sv ON sv.id = s.service_id
@@ -130,7 +133,7 @@ export function getMaterial(db: AppDatabase, id: number): MaterialDetail {
     [id],
   );
   return {
-    ...mapMaterial(row),
+    ...mapMaterial(row, orderTotals(db, id)),
     prices,
     purchases: listPurchases(db, { materialId: id, pageSize: 1000 }).rows,
     usage,
@@ -232,23 +235,26 @@ export function deleteMaterial(db: AppDatabase, id: number): void {
   });
 }
 
-/** The material's price on a date: the latest price set on or before that date. */
-export function priceAt(db: AppDatabase, materialId: number, date: string): number | null {
-  const onOrBefore = db.value<number>(
-    `SELECT unit_cost FROM material_prices WHERE material_id = ? AND effective_date <= ?
+/** The material's price on a date (the latest price set on or before that date), in the currency it was bought in. */
+export function priceAt(db: AppDatabase, materialId: number, date: string): PriceAt | null {
+  const onOrBefore = db.get<PriceAt>(
+    `SELECT unit_cost AS unitCost, currency_id AS currencyId FROM material_prices WHERE material_id = ? AND effective_date <= ?
      ORDER BY effective_date DESC, id DESC LIMIT 1`,
     [materialId, date],
   );
-  if (onOrBefore !== null) return onOrBefore;
+  if (onOrBefore) return onOrBefore;
   // No price yet on that date: use the earliest known price rather than nothing.
-  return db.value<number>(
-    'SELECT unit_cost FROM material_prices WHERE material_id = ? ORDER BY effective_date ASC, id ASC LIMIT 1',
-    [materialId],
+  return (
+    db.get<PriceAt>(
+      `SELECT unit_cost AS unitCost, currency_id AS currencyId FROM material_prices WHERE material_id = ?
+       ORDER BY effective_date ASC, id ASC LIMIT 1`,
+      [materialId],
+    ) ?? null
   );
 }
 
-export function pricesAt(db: AppDatabase, materialIds: number[], date: string): Record<number, number | null> {
-  const out: Record<number, number | null> = {};
+export function pricesAt(db: AppDatabase, materialIds: number[], date: string): Record<number, PriceAt | null> {
+  const out: Record<number, PriceAt | null> = {};
   for (const id of materialIds.slice(0, 500)) {
     if (Number.isInteger(id)) out[id] = priceAt(db, id, date);
   }
@@ -260,13 +266,14 @@ export function addPrice(db: AppDatabase, input: PriceInput): void {
   const materialId = v.ref(db, 'materialId', input.materialId, 'materials', { label: 'Material', required: true });
   const effectiveDate = v.date('effectiveDate', input.effectiveDate, { label: 'Date', required: true });
   const unitCost = v.money('unitCost', input.unitCost, { label: 'New price', required: true });
+  const currencyId = validCurrency(db, v, 'currencyId', input.currencyId, materialCurrency(db, materialId));
   const note = v.text('note', input.note, { label: 'Note', max: 300 });
   v.check();
   db.transaction(() => {
     db.run(
-      `INSERT INTO material_prices (material_id, effective_date, unit_cost, source, note, created_at)
-       VALUES (?, ?, ?, 'manual', ?, ?)`,
-      [materialId, effectiveDate, unitCost, note, nowIso()],
+      `INSERT INTO material_prices (material_id, effective_date, unit_cost, currency_id, source, note, created_at)
+       VALUES (?, ?, ?, ?, 'manual', ?, ?)`,
+      [materialId, effectiveDate, unitCost, currencyId, note, nowIso()],
     );
   });
 }

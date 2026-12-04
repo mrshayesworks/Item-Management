@@ -3,8 +3,12 @@ import { WEEKDAYS, addDays, bucketKey, bucketKeys, bucketLabel, weekdayIndex } f
 import type { AnalysisOverview, CostMethod, PeriodQuery, RestaurantAnalysis, ServiceAnalysisRow } from '../../shared/types';
 import type { AppDatabase } from '../db/database';
 import { AppError, msg, requireRow, toBool, tr } from './common';
+import { reportCurrencies, reportCurrency } from './payments';
 import { validatePeriod } from './period';
 import { listStockCounts } from './stock';
+
+// Every report is in one currency: amounts in different currencies are never added together (no exchange rates).
+// A sale counts in the currency it was made in; the cost of its materials in the currencies they were bought in.
 
 export interface RestaurantCost {
   method: 'inventory' | 'purchases';
@@ -22,30 +26,35 @@ export interface RestaurantCost {
  *
  * Opening stock = the last stock count before the period; closing stock = the last count inside it.
  * Without both counts the cost falls back to the purchases made for the service in the period.
+ * All in one currency: the orders made in it, and the counted materials bought in it.
  */
-export function restaurantCost(db: AppDatabase, serviceId: number, from: string, to: string): RestaurantCost {
+export function restaurantCost(db: AppDatabase, serviceId: number, from: string, to: string, currencyId: number): RestaurantCost {
   const purchases = Number(
-    db.value('SELECT COALESCE(SUM(total), 0) FROM purchases WHERE service_id = ? AND order_date >= ? AND order_date <= ?', [
-      serviceId,
-      from,
-      to,
-    ]),
+    db.value(
+      'SELECT COALESCE(SUM(total), 0) FROM purchases WHERE service_id = ? AND order_date >= ? AND order_date <= ? AND currency_id = ?',
+      [serviceId, from, to, currencyId],
+    ),
   );
+  const countValue = `(SELECT COALESCE(SUM(l.value), 0) FROM stock_count_lines l WHERE l.stock_count_id = c.id AND l.currency_id = ?)`;
   let opening =
     db.get<{ date: string; value: number }>(
-      `SELECT count_date AS date, total_value AS value FROM stock_counts
-       WHERE service_id = ? AND count_date < ? ORDER BY count_date DESC, id DESC LIMIT 1`,
-      [serviceId, from],
+      `SELECT c.count_date AS date, ${countValue} AS value FROM stock_counts c
+       WHERE c.service_id = ? AND c.count_date < ? ORDER BY c.count_date DESC, c.id DESC LIMIT 1`,
+      [currencyId, serviceId, from],
     ) ?? null;
   const closing =
     db.get<{ date: string; value: number }>(
-      `SELECT count_date AS date, total_value AS value FROM stock_counts
-       WHERE service_id = ? AND count_date >= ? AND count_date <= ? ORDER BY count_date DESC, id DESC LIMIT 1`,
-      [serviceId, from, to],
+      `SELECT c.count_date AS date, ${countValue} AS value FROM stock_counts c
+       WHERE c.service_id = ? AND c.count_date >= ? AND c.count_date <= ? ORDER BY c.count_date DESC, c.id DESC LIMIT 1`,
+      [currencyId, serviceId, from, to],
     ) ?? null;
   if (!opening && closing) {
     // Nothing was ever bought before the period, so the opening stock was empty.
-    const earlier = db.value('SELECT 1 FROM purchases WHERE service_id = ? AND order_date < ? LIMIT 1', [serviceId, from]);
+    const earlier = db.value('SELECT 1 FROM purchases WHERE service_id = ? AND order_date < ? AND currency_id = ? LIMIT 1', [
+      serviceId,
+      from,
+      currencyId,
+    ]);
     if (!earlier) opening = { date: addDays(from, -1), value: 0 };
   }
   if (opening && closing) {
@@ -60,35 +69,44 @@ function byId<T extends { serviceId: number | null }>(rows: T[]): Map<number | n
 
 export function analysisOverview(db: AppDatabase, query: PeriodQuery): AnalysisOverview {
   const { from, to, groupBy, days } = validatePeriod(query);
-  const range = [from, to];
+  const currencyId = reportCurrency(db, query.currencyId);
+  const range = [from, to, currencyId];
 
   const services = db.all<{ id: number; name: string; type: ServiceType; isActive: number }>(
     'SELECT id, name, type, is_active AS isActive FROM services ORDER BY name COLLATE NOCASE',
   );
   const sales = byId(
-    db.all<{ serviceId: number; cnt: number; revenue: number; cost: number }>(
-      `SELECT service_id AS serviceId, COUNT(*) AS cnt, SUM(total) AS revenue, SUM(material_cost) AS cost
-       FROM sales WHERE sale_date >= ? AND sale_date <= ? GROUP BY service_id`,
+    db.all<{ serviceId: number; cnt: number; revenue: number }>(
+      `SELECT service_id AS serviceId, COUNT(*) AS cnt, SUM(total) AS revenue
+       FROM sales WHERE sale_date >= ? AND sale_date <= ? AND currency_id = ? GROUP BY service_id`,
+      range,
+    ),
+  );
+  // Materials used by the sales of the period that were bought in this currency (whatever the currency of the sale).
+  const costs = byId(
+    db.all<{ serviceId: number; cost: number }>(
+      `SELECT s.service_id AS serviceId, SUM(sm.total_cost) AS cost FROM sale_materials sm JOIN sales s ON s.id = sm.sale_id
+       WHERE s.sale_date >= ? AND s.sale_date <= ? AND sm.currency_id = ? GROUP BY s.service_id`,
       range,
     ),
   );
   const outstanding = byId(
     db.all<{ serviceId: number; amount: number }>(
       `SELECT service_id AS serviceId, SUM(total - paid) AS amount FROM sales_v
-       WHERE sale_date >= ? AND sale_date <= ? AND total - paid > 0 GROUP BY service_id`,
+       WHERE sale_date >= ? AND sale_date <= ? AND currency_id = ? AND total - paid > 0 GROUP BY service_id`,
       range,
     ),
   );
   const received = byId(
     db.all<{ serviceId: number; amount: number }>(
       `SELECT s.service_id AS serviceId, SUM(p.amount) AS amount FROM payments p JOIN sales s ON s.id = p.sale_id
-       WHERE p.payment_date >= ? AND p.payment_date <= ? GROUP BY s.service_id`,
+       WHERE p.payment_date >= ? AND p.payment_date <= ? AND p.currency_id = ? GROUP BY s.service_id`,
       range,
     ),
   );
   const purchasedRows = db.all<{ serviceId: number | null; amount: number }>(
     `SELECT service_id AS serviceId, SUM(total) AS amount FROM purchases
-     WHERE order_date >= ? AND order_date <= ? GROUP BY service_id`,
+     WHERE order_date >= ? AND order_date <= ? AND currency_id = ? GROUP BY service_id`,
     range,
   );
   const purchased = byId(purchasedRows);
@@ -96,7 +114,7 @@ export function analysisOverview(db: AppDatabase, query: PeriodQuery): AnalysisO
     `SELECT service_id AS serviceId,
        SUM(CASE WHEN direction = 'in' THEN amount ELSE 0 END) AS income,
        SUM(CASE WHEN direction = 'out' THEN amount ELSE 0 END) AS expenses
-     FROM payments WHERE sale_id IS NULL AND purchase_id IS NULL AND payment_date >= ? AND payment_date <= ?
+     FROM payments WHERE sale_id IS NULL AND purchase_id IS NULL AND payment_date >= ? AND payment_date <= ? AND currency_id = ?
      GROUP BY service_id`,
     range,
   );
@@ -109,11 +127,11 @@ export function analysisOverview(db: AppDatabase, query: PeriodQuery): AnalysisO
     let materialCost: number;
     let costMethod: CostMethod;
     if (sv.type === 'restaurant') {
-      const rc = restaurantCost(db, sv.id, from, to);
+      const rc = restaurantCost(db, sv.id, from, to, currencyId);
       materialCost = rc.cogs;
       costMethod = rc.method;
     } else {
-      materialCost = s?.cost ?? 0;
+      materialCost = costs.get(sv.id)?.cost ?? 0;
       costMethod = 'usage';
     }
     const o = other.get(sv.id);
@@ -151,7 +169,7 @@ export function analysisOverview(db: AppDatabase, query: PeriodQuery): AnalysisO
   const cash = db.get<{ moneyIn: number; moneyOut: number }>(
     `SELECT COALESCE(SUM(CASE WHEN direction = 'in' THEN amount ELSE 0 END), 0) AS moneyIn,
        COALESCE(SUM(CASE WHEN direction = 'out' THEN amount ELSE 0 END), 0) AS moneyOut
-     FROM payments WHERE payment_date >= ? AND payment_date <= ?`,
+     FROM payments WHERE payment_date >= ? AND payment_date <= ? AND currency_id = ?`,
     range,
   ) ?? { moneyIn: 0, moneyOut: 0 };
 
@@ -165,25 +183,29 @@ export function analysisOverview(db: AppDatabase, query: PeriodQuery): AnalysisO
   // Chart series. Restaurant costs per period use purchases (stock counts rarely line up with every bar).
   const keys = bucketKeys(from, to, groupBy);
   const buckets = new Map(keys.map((k) => [k, { revenue: 0, materialCost: 0, purchased: 0 }]));
-  const salesDaily = db.all<{ d: string; revenue: number; normalCost: number }>(
-    `SELECT s.sale_date AS d, SUM(s.total) AS revenue,
-       SUM(CASE WHEN sv.type = 'normal' THEN s.material_cost ELSE 0 END) AS normalCost
-     FROM sales s JOIN services sv ON sv.id = s.service_id
-     WHERE s.sale_date >= ? AND s.sale_date <= ? GROUP BY s.sale_date`,
+  const salesDaily = db.all<{ d: string; revenue: number }>(
+    'SELECT sale_date AS d, SUM(total) AS revenue FROM sales WHERE sale_date >= ? AND sale_date <= ? AND currency_id = ? GROUP BY sale_date',
     range,
   );
   for (const r of salesDaily) {
     const b = buckets.get(bucketKey(r.d, groupBy));
-    if (b) {
-      b.revenue += r.revenue;
-      b.materialCost += r.normalCost;
-    }
+    if (b) b.revenue += r.revenue;
+  }
+  const costDaily = db.all<{ d: string; cost: number }>(
+    `SELECT s.sale_date AS d, SUM(sm.total_cost) AS cost FROM sale_materials sm JOIN sales s ON s.id = sm.sale_id
+       JOIN services sv ON sv.id = s.service_id
+     WHERE s.sale_date >= ? AND s.sale_date <= ? AND sm.currency_id = ? AND sv.type = 'normal' GROUP BY s.sale_date`,
+    range,
+  );
+  for (const r of costDaily) {
+    const b = buckets.get(bucketKey(r.d, groupBy));
+    if (b) b.materialCost += r.cost;
   }
   const purchasesDaily = db.all<{ d: string; purchased: number; restaurant: number }>(
     `SELECT p.order_date AS d, SUM(p.total) AS purchased,
        SUM(CASE WHEN sv.type = 'restaurant' THEN p.total ELSE 0 END) AS restaurant
      FROM purchases p LEFT JOIN services sv ON sv.id = p.service_id
-     WHERE p.order_date >= ? AND p.order_date <= ? GROUP BY p.order_date`,
+     WHERE p.order_date >= ? AND p.order_date <= ? AND p.currency_id = ? GROUP BY p.order_date`,
     range,
   );
   for (const r of purchasesDaily) {
@@ -202,12 +224,14 @@ export function analysisOverview(db: AppDatabase, query: PeriodQuery): AnalysisO
     .all<{ materialId: number; materialName: string; unit: string; quantity: number; amount: number }>(
       `SELECT p.material_id AS materialId, m.name AS materialName, m.unit, SUM(p.quantity) AS quantity, SUM(p.total) AS amount
        FROM purchases p JOIN materials m ON m.id = p.material_id
-       WHERE p.order_date >= ? AND p.order_date <= ? GROUP BY p.material_id ORDER BY amount DESC LIMIT 10`,
+       WHERE p.order_date >= ? AND p.order_date <= ? AND p.currency_id = ? GROUP BY p.material_id ORDER BY amount DESC LIMIT 10`,
       range,
     )
     .map((r) => ({ ...r, share: purchasedTotal ? r.amount / purchasedTotal : 0 }));
 
   return {
+    currencyId,
+    currencies: reportCurrencies(db, from, to),
     period: { from, to, groupBy, days },
     totals: {
       revenue,
@@ -238,44 +262,47 @@ export function restaurantAnalysis(db: AppDatabase, args: PeriodQuery & { servic
   );
   if (service.type !== 'restaurant') throw new AppError('VALIDATION', tr('This report is only for restaurant services.'));
   const id = service.id;
-  const range = [id, from, to];
+  const currencyId = reportCurrency(db, args.currencyId);
+  const range = [id, from, to, currencyId];
 
   const s = db.get<{ cnt: number; total: number; activeDays: number }>(
     `SELECT COUNT(*) AS cnt, COALESCE(SUM(total), 0) AS total, COUNT(DISTINCT sale_date) AS activeDays
-     FROM sales WHERE service_id = ? AND sale_date >= ? AND sale_date <= ?`,
+     FROM sales WHERE service_id = ? AND sale_date >= ? AND sale_date <= ? AND currency_id = ?`,
     range,
   ) ?? { cnt: 0, total: 0, activeDays: 0 };
-  const rc = restaurantCost(db, id, from, to);
+  const rc = restaurantCost(db, id, from, to, currencyId);
   const other = db.get<{ income: number; expenses: number }>(
     `SELECT COALESCE(SUM(CASE WHEN direction = 'in' THEN amount ELSE 0 END), 0) AS income,
        COALESCE(SUM(CASE WHEN direction = 'out' THEN amount ELSE 0 END), 0) AS expenses
-     FROM payments WHERE sale_id IS NULL AND purchase_id IS NULL AND service_id = ? AND payment_date >= ? AND payment_date <= ?`,
+     FROM payments WHERE sale_id IS NULL AND purchase_id IS NULL AND service_id = ? AND payment_date >= ? AND payment_date <= ?
+       AND currency_id = ?`,
     range,
   ) ?? { income: 0, expenses: 0 };
   const received = Number(
     db.value(
       `SELECT COALESCE(SUM(p.amount), 0) FROM payments p JOIN sales s ON s.id = p.sale_id
-       WHERE s.service_id = ? AND p.payment_date >= ? AND p.payment_date <= ?`,
+       WHERE s.service_id = ? AND p.payment_date >= ? AND p.payment_date <= ? AND p.currency_id = ?`,
       range,
     ),
   );
   const outstanding = Number(
     db.value(
       `SELECT COALESCE(SUM(total - paid), 0) FROM sales_v
-       WHERE service_id = ? AND sale_date >= ? AND sale_date <= ? AND total - paid > 0`,
+       WHERE service_id = ? AND sale_date >= ? AND sale_date <= ? AND currency_id = ? AND total - paid > 0`,
       range,
     ),
   );
   const byMethod = db.all<{ method: PaymentMethod; amount: number }>(
     `SELECT p.method, SUM(p.amount) AS amount FROM payments p JOIN sales s ON s.id = p.sale_id
-     WHERE s.service_id = ? AND p.payment_date >= ? AND p.payment_date <= ? GROUP BY p.method ORDER BY amount DESC`,
+     WHERE s.service_id = ? AND p.payment_date >= ? AND p.payment_date <= ? AND p.currency_id = ? GROUP BY p.method ORDER BY amount DESC`,
     range,
   );
 
   const keys = bucketKeys(from, to, groupBy);
   const buckets = new Map(keys.map((k) => [k, { sales: 0, purchases: 0 }]));
   const salesDaily = db.all<{ d: string; total: number }>(
-    'SELECT sale_date AS d, SUM(total) AS total FROM sales WHERE service_id = ? AND sale_date >= ? AND sale_date <= ? GROUP BY sale_date',
+    `SELECT sale_date AS d, SUM(total) AS total FROM sales
+     WHERE service_id = ? AND sale_date >= ? AND sale_date <= ? AND currency_id = ? GROUP BY sale_date`,
     range,
   );
   const weekday = WEEKDAYS.map((label, day) => ({ day, label, sales: 0, days: 0, average: 0 }));
@@ -289,7 +316,7 @@ export function restaurantAnalysis(db: AppDatabase, args: PeriodQuery & { servic
   for (const w of weekday) w.average = w.days ? Math.round(w.sales / w.days) : 0;
   const purchasesDaily = db.all<{ d: string; total: number }>(
     `SELECT order_date AS d, SUM(total) AS total FROM purchases
-     WHERE service_id = ? AND order_date >= ? AND order_date <= ? GROUP BY order_date`,
+     WHERE service_id = ? AND order_date >= ? AND order_date <= ? AND currency_id = ? GROUP BY order_date`,
     range,
   );
   for (const r of purchasesDaily) {
@@ -305,7 +332,7 @@ export function restaurantAnalysis(db: AppDatabase, args: PeriodQuery & { servic
     .all<{ materialId: number; materialName: string; unit: string; quantity: number; amount: number }>(
       `SELECT p.material_id AS materialId, m.name AS materialName, m.unit, SUM(p.quantity) AS quantity, SUM(p.total) AS amount
        FROM purchases p JOIN materials m ON m.id = p.material_id
-       WHERE p.service_id = ? AND p.order_date >= ? AND p.order_date <= ?
+       WHERE p.service_id = ? AND p.order_date >= ? AND p.order_date <= ? AND p.currency_id = ?
        GROUP BY p.material_id ORDER BY amount DESC LIMIT 10`,
       range,
     )
@@ -313,6 +340,8 @@ export function restaurantAnalysis(db: AppDatabase, args: PeriodQuery & { servic
 
   const grossProfit = s.total - rc.cogs;
   return {
+    currencyId,
+    currencies: reportCurrencies(db, from, to),
     service: { id, name: service.name },
     period: { from, to, groupBy, days },
     sales: s.total,

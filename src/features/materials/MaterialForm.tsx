@@ -5,12 +5,13 @@ import type { Material, MaterialListItem } from '@shared/types';
 import { PackagePlus, PencilLine } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Button } from '@/components/ui/Button';
-import { Field, Input, MoneyInput, QtyInput, Select, Suggestions, Switch, Textarea } from '@/components/ui/Form';
+import { Field, Input, QtyInput, Select, Suggestions, Switch, Textarea } from '@/components/ui/Form';
 import { CancelButton, Modal } from '@/components/ui/Overlay';
 import { api } from '@/lib/api';
+import { useCurrencies, useMoney } from '@/lib/currencies';
 import { useQuery } from '@/lib/hooks';
 import { useT } from '@/lib/i18n';
-import { useMoney } from '@/lib/settings';
+import { MoneyCurrencyInput } from '../shared/currency';
 import { FormError, PaymentFields, SimilarNames, amountPaidNow, initialPayment, useSubmit, type PaymentState } from '../shared/forms';
 import { ContactPicker } from '../shared/pickers';
 
@@ -35,11 +36,13 @@ interface FormState {
   orderDate: string;
   quantity: string;
   unitCost: string;
+  /** The currency of the first order: its price, total and payment. */
+  currencyId: number;
   reference: string;
   pay: PaymentState;
 }
 
-const blank = (name = ''): FormState => ({
+const blank = (currencyId: number, name = ''): FormState => ({
   name,
   unit: 'kg',
   category: '',
@@ -50,6 +53,7 @@ const blank = (name = ''): FormState => ({
   orderDate: todayLocal(),
   quantity: '',
   unitCost: '',
+  currencyId,
   reference: '',
   pay: initialPayment(),
 });
@@ -57,7 +61,8 @@ const blank = (name = ''): FormState => ({
 const undef = (v: number | null) => (v === null ? (undefined as unknown as number) : v);
 
 export function MaterialForm({ open, onClose, material, initialName, allowFirstOrder = true, onSaved }: MaterialFormProps) {
-  const [form, setForm] = useState<FormState>(blank());
+  const { defaultId } = useCurrencies();
+  const [form, setForm] = useState<FormState>(() => blank(defaultId));
   const initial = useRef(form);
   const { submit, saving, errors, formError, reset } = useSubmit();
   const money = useMoney();
@@ -70,7 +75,7 @@ export function MaterialForm({ open, onClose, material, initialName, allowFirstO
     if (!open) return;
     const start = material
       ? {
-          ...blank(),
+          ...blank(defaultId),
           name: material.name,
           unit: material.unit,
           category: material.category ?? '',
@@ -78,7 +83,7 @@ export function MaterialForm({ open, onClose, material, initialName, allowFirstO
           serviceId: material.defaultServiceId,
           notes: material.notes ?? '',
         }
-      : blank(initialName ?? '');
+      : blank(defaultId, initialName ?? '');
     setForm(start);
     initial.current = start;
     reset();
@@ -117,6 +122,7 @@ export function MaterialForm({ open, onClose, material, initialName, allowFirstO
                       orderDate: form.orderDate,
                       quantity: undef(qty),
                       unitCost: undef(cost),
+                      currencyId: form.currencyId,
                       paymentMethod: form.pay.method,
                       amountPaid: amountPaidNow(form.pay, total),
                       dueDate: form.pay.mode === 'full' ? null : form.pay.dueDate || null,
@@ -202,20 +208,32 @@ export function MaterialForm({ open, onClose, material, initialName, allowFirstO
             />
             {form.buyNow && (
               <div className="mt-5 space-y-4 border-t border-slate-100 pt-5">
-                <div className="grid grid-cols-3 gap-4">
+                <div className="grid grid-cols-4 gap-4">
                   <Field label={t('Order date')} required error={errors['fp.orderDate']}>
                     <Input type="date" value={form.orderDate} onChange={(e) => set({ orderDate: e.target.value })} />
                   </Field>
                   <Field label={t('Quantity')} required error={errors['fp.quantity']}>
                     <QtyInput value={form.quantity} onChange={(quantity) => set({ quantity })} unit={form.unit} invalid={!!errors['fp.quantity']} />
                   </Field>
-                  <Field label={t('Price per {unit}', { unit: form.unit || t('unit') })} required error={errors['fp.unitCost']}>
-                    <MoneyInput value={form.unitCost} onChange={(unitCost) => set({ unitCost })} invalid={!!errors['fp.unitCost']} />
+                  {/* The price and its currency, which is also the currency of the total and of the payment. */}
+                  <Field
+                    label={t('Price per {unit}', { unit: form.unit || t('unit') })}
+                    required
+                    error={errors['fp.unitCost'] ?? errors['fp.currencyId']}
+                    className="col-span-2"
+                  >
+                    <MoneyCurrencyInput
+                      value={form.unitCost}
+                      onChange={(unitCost) => set({ unitCost })}
+                      currencyId={form.currencyId}
+                      onCurrencyChange={(currencyId) => set({ currencyId })}
+                      invalid={!!errors['fp.unitCost']}
+                    />
                   </Field>
                 </div>
                 <div className="flex items-center justify-between rounded-xl bg-brand-50/70 px-4 py-3">
                   <span className="text-sm text-brand-900">{t('Order total')}</span>
-                  <span className="text-lg font-semibold text-brand-900">{money(total)}</span>
+                  <span className="text-lg font-semibold text-brand-900">{money(total, form.currencyId)}</span>
                 </div>
                 {errors['fp.supplierId'] && <p className="text-sm text-rose-600">{errors['fp.supplierId']}</p>}
                 <PaymentFields
@@ -224,6 +242,7 @@ export function MaterialForm({ open, onClose, material, initialName, allowFirstO
                   total={total}
                   direction="out"
                   errors={{ method: errors['fp.paymentMethod'], amount: errors['fp.amountPaid'], dueDate: errors['fp.dueDate'] }}
+                  currencyId={form.currencyId}
                 />
                 <Field label={t('Invoice / reference no.')} hint={t('Optional')} error={errors['fp.reference']}>
                   <Input value={form.reference} onChange={(e) => set({ reference: e.target.value })} />

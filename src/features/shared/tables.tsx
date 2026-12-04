@@ -1,14 +1,14 @@
 import { paymentMethodLabel } from '@shared/constants';
 import type { LedgerItem, PurchaseListItem, SaleListItem } from '@shared/types';
-import { ArrowDownLeft, ArrowUpRight, HandCoins, Package, Pencil, ReceiptText, UtensilsCrossed, Wallet } from 'lucide-react';
+import { ArrowDownLeft, ArrowUpRight, HandCoins, Package, Pencil, Printer, ReceiptText, UtensilsCrossed, Wallet } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { IconButton } from '@/components/ui/Button';
 import { MethodLabel, SignedAmount, StatusBadge, TypeBadge } from '@/components/ui/Display';
 import { EmptyState, useToast } from '@/components/ui/Feedback';
 import { api, errorMessage } from '@/lib/api';
 import { cn } from '@/lib/cn';
+import { useMoney } from '@/lib/currencies';
 import { useFormat, useT } from '@/lib/i18n';
-import { useMoney } from '@/lib/settings';
 import { useActions } from '../actions/ActionsProvider';
 import { ContactCell, contactLabel } from './contact';
 
@@ -46,7 +46,7 @@ export function SalesTable({
             {!compact && <th className="text-right">{t('Material cost')}</th>}
             {!compact && <th className="text-right">{t('Profit')}</th>}
             <th>{t('Payment')}</th>
-            {!compact && <th className="col-actions w-24" />}
+            {!compact && <th className="col-actions w-32" />}
           </tr>
         </thead>
         <tbody>
@@ -74,18 +74,27 @@ export function SalesTable({
                   <ContactCell name={s.buyerName} company={s.buyerCompany} phone={s.buyerPhone} />
                 </td>
               )}
+              {/* Every amount of a sale is in its own currency. */}
               <td className="num font-semibold text-slate-900">
-                {money(s.total)}
+                {money(s.total, s.currencyId)}
                 {s.quantity !== 1 && (
                   <div className="text-xs font-normal text-slate-500">
-                    {f.qty(s.quantity)} × {money(s.unitPrice)}
+                    {f.qty(s.quantity)} × {money(s.unitPrice, s.currencyId)}
                   </div>
                 )}
               </td>
               {!compact && (
                 <td className="num text-slate-600">
                   {s.serviceType === 'normal' ? (
-                    money(s.materialCost)
+                    <>
+                      {(s.materialCost !== 0 || !s.otherCosts.length) && <div>{money(s.materialCost, s.currencyId)}</div>}
+                      {/* Materials bought in another currency: their cost stays in that currency. */}
+                      {s.otherCosts.map((c) => (
+                        <div key={c.currencyId} title={t('Materials bought in another currency')}>
+                          {money(c.amount, c.currencyId)}
+                        </div>
+                      ))}
+                    </>
                   ) : (
                     <span className="text-slate-300" title={t('Restaurant costs are analysed per period')}>
                       —
@@ -95,13 +104,26 @@ export function SalesTable({
               )}
               {!compact && (
                 <td className={cn('num', s.profit < 0 ? 'text-rose-700' : 'text-emerald-700')}>
-                  {s.serviceType === 'normal' ? money(s.profit) : <span className="text-slate-300">—</span>}
+                  {s.serviceType === 'normal' ? (
+                    <>
+                      {money(s.profit, s.currencyId)}
+                      {s.otherCosts.map((c) => (
+                        <div key={c.currencyId} className="text-xs text-rose-700" title={t('Materials bought in another currency')}>
+                          −{money(c.amount, c.currencyId)}
+                        </div>
+                      ))}
+                    </>
+                  ) : (
+                    <span className="text-slate-300">—</span>
+                  )}
                 </td>
               )}
               <td>
                 <StatusBadge status={s.status} overdue={s.overdue} />
                 <div className="mt-0.5 text-xs text-slate-500">
-                  {s.balance > 0 ? t('{amount} owed', { amount: money(s.balance) }) : t(paymentMethodLabel(s.paymentMethod))}
+                  {s.balance > 0
+                    ? t('{amount} owed', { amount: money(s.balance, s.currencyId) })
+                    : t(paymentMethodLabel(s.paymentMethod))}
                 </div>
               </td>
               {!compact && (
@@ -110,6 +132,7 @@ export function SalesTable({
                     {s.balance > 0 && (
                       <IconButton icon={HandCoins} tone="brand" label={t('Receive payment')} onClick={() => actions.addPayment({ saleId: s.id })} />
                     )}
+                    <IconButton icon={Printer} label={t('Receipt (print or PDF)')} onClick={() => actions.openReceipt(s.id)} />
                     <IconButton icon={Pencil} label={t('Edit sale')} onClick={() => actions.editSale(s.id)} />
                   </div>
                 </td>
@@ -163,14 +186,14 @@ export function PurchasesTable({
                 <td className="max-w-[16rem]">
                   <div className="truncate font-medium text-slate-900">{p.materialName}</div>
                   <div className="truncate text-xs text-slate-500">
-                    {f.qty(p.quantity)} {p.unit} × {money(p.unitCost)}
+                    {f.qty(p.quantity)} {p.unit} × {money(p.unitCost, p.currencyId)}
                     {compact && p.supplierName ? ` · ${contactLabel(p.supplierName, p.supplierCompany)}` : ''}
                   </div>
                 </td>
               )}
               {hideMaterial && (
                 <td className="whitespace-nowrap">
-                  {f.qty(p.quantity)} {p.unit} × {money(p.unitCost)}
+                  {f.qty(p.quantity)} {p.unit} × {money(p.unitCost, p.currencyId)}
                 </td>
               )}
               {!compact && (
@@ -190,14 +213,14 @@ export function PurchasesTable({
                   )}
                 </td>
               )}
-              <td className="num font-semibold text-slate-900">{money(p.total)}</td>
+              <td className="num font-semibold text-slate-900">{money(p.total, p.currencyId)}</td>
               <td>
                 <StatusBadge status={p.status} overdue={p.overdue} />
                 <div className="mt-0.5 text-xs text-slate-500">
                   {p.balance > 0
                     ? p.dueDate
-                      ? t('{amount} owed · by {date}', { amount: money(p.balance), date: f.date(p.dueDate) })
-                      : t('{amount} owed', { amount: money(p.balance) })
+                      ? t('{amount} owed · by {date}', { amount: money(p.balance, p.currencyId), date: f.date(p.dueDate) })
+                      : t('{amount} owed', { amount: money(p.balance, p.currencyId) })
                     : t(paymentMethodLabel(p.paymentMethod))}
                 </div>
               </td>
@@ -262,6 +285,7 @@ export function LedgerTable({ rows, empty }: { rows: LedgerItem[]; empty?: React
                   category: r.category,
                   note: r.note,
                   createdAt: r.createdAt,
+                  currencyId: r.currencyId,
                 });
             };
             const kindText =
@@ -303,7 +327,7 @@ export function LedgerTable({ rows, empty }: { rows: LedgerItem[]; empty?: React
                   <MethodLabel method={r.method} />
                 </td>
                 <td className="num">
-                  <SignedAmount amount={r.amount} direction={r.direction} format={money} />
+                  <SignedAmount amount={r.amount} direction={r.direction} format={(cents) => money(cents, r.currencyId)} />
                 </td>
               </tr>
             );

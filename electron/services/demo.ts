@@ -285,7 +285,7 @@ export function seedDemoData(db: AppDatabase, todayDate: string = today()): void
       serviceMaterials.map((sm) => ({
         materialId: mats[sm.key].id,
         quantity: Math.round(sm.qty * qty * 1000) / 1000,
-        unitCost: priceAt(db, mats[sm.key].id, date) ?? 0,
+        unitCost: priceAt(db, mats[sm.key].id, date)?.unitCost ?? 0,
       }));
     const cateringRecipe = [
       { key: 'cchicken', qty: 0.22 },

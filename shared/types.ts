@@ -26,11 +26,69 @@ export interface PageQuery {
 // ---------------------------------------------------------------- settings / app
 export interface Settings {
   businessName: string;
-  currencySymbol: string;
-  currencyPosition: 'before' | 'after';
-  currencyDecimals: number;
+  /** Shown on sale receipts (optional). */
+  businessPhone: string;
+  businessAddress: string;
   textSize: 'normal' | 'large' | 'xlarge';
   onboarded: boolean;
+}
+
+// ---------------------------------------------------------------- currencies
+/**
+ * Every amount is kept in its own currency (the one of the order, service, sale or payment). There are no
+ * exchange rates: amounts in different currencies are never added together, so totals are lists by currency.
+ */
+export interface CurrencyAmount {
+  currencyId: number;
+  amount: number;
+}
+
+export interface Currency {
+  id: number;
+  code: string;
+  symbol: string;
+  position: 'before' | 'after';
+  decimals: number;
+  /** Offered in new records. */
+  isActive: boolean;
+  /** Chosen first in new orders, services and payments. */
+  isDefault: boolean;
+  /** Records that use it (orders, prices, services, sales, payments, stock counts). */
+  useCount: number;
+}
+
+export interface CurrencyInput {
+  code: string;
+  symbol?: string | null;
+  position?: 'before' | 'after';
+  decimals?: number;
+  isActive?: boolean;
+  /** Make it the currency chosen first in new records. */
+  isDefault?: boolean;
+}
+
+/** Login state of the window. */
+export interface AuthStatus {
+  loggedIn: boolean;
+  /** The logged-in user, or the user to log in with. */
+  username: string;
+  /** The password is still the default one (admin123). */
+  defaultPassword: boolean;
+  /** The user chose to keep the default password: the program does not ask again. */
+  keepDefault: boolean;
+  /** Nobody has logged in yet: the login screen shows the default user name and password. */
+  firstStart: boolean;
+}
+
+export interface LoginInput {
+  username: string;
+  password: string;
+}
+
+export interface ChangePasswordInput {
+  currentPassword: string;
+  newPassword: string;
+  repeatPassword: string;
 }
 
 export interface AppInfo {
@@ -79,18 +137,25 @@ export interface Contact {
   updatedAt: string;
 }
 
-export interface ContactStats {
-  salesCount: number;
+/** What was sold to / bought from a contact, in one currency. */
+export interface ContactBalance {
+  currencyId: number;
   salesTotal: number;
   received: number;
   receivable: number;
-  purchasesCount: number;
   purchasesTotal: number;
   paid: number;
   payable: number;
   otherIn: number;
   otherOut: number;
+}
+
+export interface ContactStats {
+  salesCount: number;
+  purchasesCount: number;
   lastActivity: string | null;
+  /** The amounts, by currency (only the currencies used with this contact). */
+  balances: ContactBalance[];
 }
 
 export type ContactListItem = Contact & ContactStats;
@@ -131,6 +196,8 @@ export interface FirstPurchaseInput {
   orderDate: string;
   quantity: number;
   unitCost: number;
+  /** The currency of the order (default: the default currency). */
+  currencyId?: number | null;
   paymentMethod: PaymentMethod;
   amountPaid: number;
   dueDate?: string | null;
@@ -160,14 +227,17 @@ export interface MaterialListItem extends Material {
   serviceName: string | null;
   serviceType: ServiceType | null;
   currentPrice: number | null;
+  /** The currency of the current price. */
+  currencyId: number | null;
   priceDate: string | null;
   previousPrice: number | null;
+  previousCurrencyId: number | null;
   purchasedQty: number;
   usedQty: number;
   stockQty: number;
   lastCountDate: string | null;
-  purchasesTotal: number;
-  unpaidTotal: number;
+  purchasesTotal: CurrencyAmount[];
+  unpaidTotal: CurrencyAmount[];
   ordersCount: number;
   lastOrderDate: string | null;
 }
@@ -184,8 +254,12 @@ export interface MaterialOption {
   unit: string;
   category: string | null;
   currentPrice: number | null;
+  /** The currency of the current price. */
+  currencyId: number | null;
   defaultSupplierId: number | null;
   defaultServiceId: number | null;
+  /** Estimated stock (see MaterialListItem.stockQty). */
+  stockQty: number;
 }
 
 export interface MaterialPrice {
@@ -193,6 +267,7 @@ export interface MaterialPrice {
   materialId: number;
   effectiveDate: string;
   unitCost: number;
+  currencyId: number;
   source: 'manual' | 'purchase';
   purchaseId: number | null;
   note: string | null;
@@ -208,6 +283,7 @@ export interface MaterialUsage {
   quantity: number;
   unitCost: number;
   totalCost: number;
+  currencyId: number;
 }
 
 export interface MaterialDetail extends MaterialListItem {
@@ -220,7 +296,14 @@ export interface PriceInput {
   materialId: number;
   effectiveDate: string;
   unitCost: number;
+  currencyId?: number | null;
   note?: string | null;
+}
+
+/** The price of a material on a date, in the currency it was bought in. */
+export interface PriceAt {
+  unitCost: number;
+  currencyId: number;
 }
 
 // ---------------------------------------------------------------- purchases (material orders)
@@ -231,6 +314,8 @@ export interface PurchaseInput {
   orderDate: string;
   quantity: number;
   unitCost: number;
+  /** The currency of the order: price, total and payments (default: the default currency). */
+  currencyId?: number | null;
   paymentMethod: PaymentMethod;
   /** Only used when creating: the amount paid at the time of the order. */
   amountPaid?: number;
@@ -258,6 +343,8 @@ export interface PurchaseListItem {
   total: number;
   paid: number;
   balance: number;
+  /** The currency of unitCost, total, paid and balance. */
+  currencyId: number;
   status: PaymentStatus;
   overdue: boolean;
   paymentMethod: PaymentMethod;
@@ -277,7 +364,9 @@ export interface PurchaseQuery extends PageQuery {
   serviceId?: number;
 }
 
+/** Totals of a list, in one currency. */
 export interface MoneySummary {
+  currencyId: number;
   count: number;
   total: number;
   paid: number;
@@ -285,7 +374,8 @@ export interface MoneySummary {
 }
 
 export interface PurchaseList extends Paged<PurchaseListItem> {
-  summary: MoneySummary;
+  /** By currency. */
+  summary: MoneySummary[];
 }
 
 export interface PurchaseDetail extends PurchaseListItem {
@@ -304,6 +394,8 @@ export interface ServiceInput {
   category?: string | null;
   unit?: string | null;
   defaultPrice: number;
+  /** The currency of the price (default: the default currency). */
+  currencyId?: number | null;
   description?: string | null;
   isActive?: boolean;
   materials?: ServiceMaterialInput[];
@@ -316,6 +408,8 @@ export interface Service {
   category: string | null;
   unit: string | null;
   defaultPrice: number;
+  /** The currency of the price, and of new sales of the service. */
+  currencyId: number;
   description: string | null;
   isActive: boolean;
   createdAt: string;
@@ -324,8 +418,8 @@ export interface Service {
 
 export interface ServiceListItem extends Service {
   salesCount: number;
-  revenueTotal: number;
-  monthRevenue: number;
+  revenueTotal: CurrencyAmount[];
+  monthRevenue: CurrencyAmount[];
   lastSaleDate: string | null;
   materialsCount: number;
 }
@@ -341,6 +435,7 @@ export interface ServiceOption {
   name: string;
   type: ServiceType;
   defaultPrice: number;
+  currencyId: number;
   unit: string | null;
   isActive: boolean;
 }
@@ -351,6 +446,7 @@ export interface ServiceMaterial {
   unit: string;
   quantity: number;
   currentPrice: number | null;
+  currencyId: number | null;
 }
 
 export interface ServiceDetail extends ServiceListItem {
@@ -362,6 +458,33 @@ export interface SaleMaterialInput {
   materialId: number;
   quantity: number;
   unitCost: number;
+  /** The currency of the cost: the one the material was bought in (default: its price on the sale date). */
+  currencyId?: number | null;
+  /**
+   * The cost is the material's price on the sale date (not typed by the user): when a new order saved
+   * with the sale changes that price, the cost follows it.
+   */
+  followPrice?: boolean;
+}
+
+/**
+ * Material bought for a sale that needs more than the stock, recorded together with the sale:
+ * added to an existing order (at its price), or as a new order.
+ */
+export interface RestockInput {
+  materialId: number;
+  /** Add the quantity to this order. Without it, a new order is recorded. */
+  addToPurchaseId?: number | null;
+  quantity: number;
+  /** The seller of a new order, or of an existing order that has none yet. */
+  supplierId?: number | null;
+  /** New order only (the date defaults to the sale date). */
+  unitCost?: number;
+  currencyId?: number | null;
+  orderDate?: string;
+  paymentMethod?: PaymentMethod;
+  amountPaid?: number;
+  dueDate?: string | null;
 }
 
 export interface SaleInput {
@@ -380,6 +503,10 @@ export interface SaleInput {
   reference?: string | null;
   notes?: string | null;
   materials?: SaleMaterialInput[];
+  /** Orders for the materials that are missing in stock, saved together with the sale. */
+  restock?: RestockInput[];
+  /** The currency of the sale: price, discount, total and payments (default: the currency of the service). */
+  currencyId?: number | null;
   force?: boolean;
 }
 
@@ -401,10 +528,16 @@ export interface SaleListItem {
   unitPrice: number;
   discount: number;
   total: number;
+  /** The cost of the materials bought in the currency of the sale. */
   materialCost: number;
+  /** The cost of materials bought in other currencies (they cannot be taken from the price: no exchange rates). */
+  otherCosts: CurrencyAmount[];
+  /** total − materialCost (normal services; restaurant costs are analysed per period). */
   profit: number;
   paid: number;
   balance: number;
+  /** The currency of unitPrice, discount, total, materialCost, profit, paid and balance. */
+  currencyId: number;
   status: PaymentStatus;
   overdue: boolean;
   paymentMethod: PaymentMethod;
@@ -425,13 +558,15 @@ export interface SaleQuery extends PageQuery {
   status?: StatusFilter;
 }
 
+/** Totals of a list of sales in one currency: sales made in it, and the materials bought in it. */
 export interface SaleSummary extends MoneySummary {
   materialCost: number;
   profit: number;
 }
 
 export interface SaleList extends Paged<SaleListItem> {
-  summary: SaleSummary;
+  /** By currency. */
+  summary: SaleSummary[];
 }
 
 export interface SaleMaterialLine {
@@ -442,6 +577,7 @@ export interface SaleMaterialLine {
   quantity: number;
   unitCost: number;
   totalCost: number;
+  currencyId: number;
 }
 
 export interface SaleDetail extends SaleListItem {
@@ -452,6 +588,7 @@ export interface SaleDetail extends SaleListItem {
 export interface SaleDescriptionHint {
   description: string;
   unitPrice: number;
+  currencyId: number;
   count: number;
 }
 
@@ -469,13 +606,18 @@ export interface Payment {
   category: string | null;
   note: string | null;
   createdAt: string;
+  /** The currency of the amount (the one of its sale or order). */
+  currencyId: number;
 }
 
 export interface PaymentInput {
   /** Required for "other" income/expense entries; ignored for sale/purchase payments. */
   direction?: Direction;
   paymentDate: string;
+  /** In the currency of the sale or order it pays. */
   amount: number;
+  /** Other income / expense only (a payment of a sale or an order is in its currency). Default: the default currency. */
+  currencyId?: number | null;
   method: PaymentMethod;
   saleId?: number | null;
   purchaseId?: number | null;
@@ -504,6 +646,7 @@ export interface LedgerItem {
   note: string | null;
   description: string;
   createdAt: string;
+  currencyId: number;
 }
 
 export interface LedgerQuery extends PageQuery {
@@ -518,6 +661,7 @@ export interface LedgerQuery extends PageQuery {
 }
 
 export interface LedgerTotals {
+  currencyId: number;
   count: number;
   moneyIn: number;
   moneyOut: number;
@@ -525,16 +669,25 @@ export interface LedgerTotals {
 }
 
 export interface LedgerList extends Paged<LedgerItem> {
-  totals: LedgerTotals;
+  /** By currency. */
+  totals: LedgerTotals[];
 }
 
 export interface PeriodQuery {
   from: string;
   to: string;
   groupBy: GroupBy;
+  /** Reports show one currency at a time (default: the default currency). */
+  currencyId?: number | null;
 }
 
-export interface CashflowSummary {
+/** A report in one currency, and the currencies that have records in the period (to switch to). */
+export interface CurrencyReport {
+  currencyId: number;
+  currencies: number[];
+}
+
+export interface CashflowSummary extends CurrencyReport {
   totals: {
     moneyIn: number;
     moneyOut: number;
@@ -569,6 +722,7 @@ export interface OpenBill {
   total: number;
   paid: number;
   balance: number;
+  currencyId: number;
 }
 
 export interface OpenBills {
@@ -599,7 +753,7 @@ export interface ServiceAnalysisRow {
   outstanding: number;
 }
 
-export interface AnalysisOverview {
+export interface AnalysisOverview extends CurrencyReport {
   period: { from: string; to: string; groupBy: GroupBy; days: number };
   totals: {
     revenue: number;
@@ -621,7 +775,7 @@ export interface AnalysisOverview {
   topMaterials: { materialId: number; materialName: string; unit: string; quantity: number; amount: number; share: number }[];
 }
 
-export interface RestaurantAnalysis {
+export interface RestaurantAnalysis extends CurrencyReport {
   service: { id: number; name: string };
   period: { from: string; to: string; groupBy: GroupBy; days: number };
   sales: number;
@@ -654,7 +808,8 @@ export interface StockCountSummary {
   serviceId: number;
   serviceName: string;
   countDate: string;
-  totalValue: number;
+  /** The value of the stock, by currency (each material at its price, in the currency it was bought in). */
+  values: CurrencyAmount[];
   lineCount: number;
   notes: string | null;
   createdAt: string;
@@ -667,6 +822,7 @@ export interface StockCountLine {
   quantity: number;
   unitCost: number;
   value: number;
+  currencyId: number;
 }
 
 export interface StockCountDetail extends StockCountSummary {
@@ -679,6 +835,7 @@ export interface StockCountDraftLine {
   unit: string;
   category: string | null;
   unitCost: number | null;
+  currencyId: number | null;
   lastCountQty: number | null;
   lastCountDate: string | null;
   purchasedSince: number;
@@ -692,11 +849,10 @@ export interface StockCountInput {
 }
 
 // ---------------------------------------------------------------- dashboard
-export interface DashboardSummary {
-  today: string;
+/** The figures of the home page in one currency. */
+export interface DashboardMoney {
+  currencyId: number;
   month: {
-    from: string;
-    to: string;
     revenue: number;
     materialCost: number;
     grossProfit: number;
@@ -708,8 +864,15 @@ export interface DashboardSummary {
   todayStats: { revenue: number; moneyIn: number; moneyOut: number; salesCount: number };
   receivable: number;
   payable: number;
-  overdueCount: number;
   series: { key: string; label: string; revenue: number; purchased: number }[];
+}
+
+export interface DashboardSummary {
+  today: string;
+  month: { from: string; to: string };
+  /** By currency: the default currency first, then the others that have records. */
+  money: DashboardMoney[];
+  overdueCount: number;
   recentSales: SaleListItem[];
   recentPurchases: PurchaseListItem[];
   overdue: OpenBill[];

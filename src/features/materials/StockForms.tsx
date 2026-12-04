@@ -1,36 +1,41 @@
 import { todayLocal } from '@shared/dates';
-import { centsToInput, lineTotal, parseMoney, parseQty } from '@shared/money';
+import { centsToInput, lineTotal, parseMoney, parseQty, sumByCurrency } from '@shared/money';
 import type { MaterialListItem, StockCountDraftLine } from '@shared/types';
 import { ClipboardList, Info, Tag } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Button } from '@/components/ui/Button';
 import { Hint } from '@/components/ui/Display';
 import { LoadingBlock } from '@/components/ui/Feedback';
-import { Field, Input, MoneyInput, QtyInput, Select } from '@/components/ui/Form';
+import { Field, Input, QtyInput, Select } from '@/components/ui/Form';
 import { CancelButton, Modal } from '@/components/ui/Overlay';
 import { api } from '@/lib/api';
+import { useCurrencies, useMoney } from '@/lib/currencies';
 import { useFormat, useT } from '@/lib/i18n';
-import { useMoney } from '@/lib/settings';
+import { Amounts, MoneyCurrencyInput } from '../shared/currency';
 import { FormError, useSubmit } from '../shared/forms';
 import { useServiceOptions } from '../shared/pickers';
 
 /** Change a material's price from a date (kept in the price history). */
 export function PriceForm({ open, onClose, material }: { open: boolean; onClose: () => void; material: MaterialListItem | null }) {
   const money = useMoney();
+  const { defaultId } = useCurrencies();
   const t = useT();
   const f = useFormat();
-  const [form, setForm] = useState({ date: todayLocal(), price: '', note: '' });
+  const [form, setForm] = useState({ date: todayLocal(), price: '', currencyId: defaultId, note: '' });
   const initial = useRef(form);
   const { submit, saving, errors, formError, reset } = useSubmit();
 
   useEffect(() => {
     if (!open) return;
     reset();
-    const start = { date: todayLocal(), price: material?.currentPrice !== null && material ? centsToInput(material.currentPrice, 2) : '', note: '' };
+    // The new price starts as the current one, in its currency.
+    const price = material && material.currentPrice !== null ? centsToInput(material.currentPrice, 2) : '';
+    const start = { date: todayLocal(), price, currencyId: material?.currencyId ?? defaultId, note: '' };
     setForm(start);
     initial.current = start;
+    // Not on every reload of the material (e.g. after a currency is added from this form): that would undo the changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, material]);
+  }, [open, material?.id]);
 
   if (!material) return null;
   const save = async () => {
@@ -40,6 +45,7 @@ export function PriceForm({ open, onClose, material }: { open: boolean; onClose:
           materialId: material.id,
           effectiveDate: form.date,
           unitCost: parseMoney(form.price) ?? (undefined as unknown as number),
+          currencyId: form.currencyId,
           note: form.note || null,
         }),
       t('Price updated'),
@@ -75,14 +81,22 @@ export function PriceForm({ open, onClose, material }: { open: boolean; onClose:
         <div className="rounded-xl bg-slate-50 px-4 py-3 text-sm text-slate-600">
           {t('Current price')}:{' '}
           <b className="text-slate-900">
-            {material.currentPrice !== null ? t('{price} per {unit}', { price: money(material.currentPrice), unit: material.unit }) : t('not set')}
+            {material.currentPrice !== null
+              ? t('{price} per {unit}', { price: money(material.currentPrice, material.currencyId), unit: material.unit })
+              : t('not set')}
           </b>
           {material.priceDate && <> ({t('since {date}', { date: f.date(material.priceDate) })})</>}
         </div>
+        <Field label={t('New price per {unit}', { unit: material.unit })} required error={errors.unitCost ?? errors.currencyId}>
+          <MoneyCurrencyInput
+            value={form.price}
+            onChange={(price) => setForm((f) => ({ ...f, price }))}
+            currencyId={form.currencyId}
+            onCurrencyChange={(currencyId) => setForm((f) => ({ ...f, currencyId }))}
+            invalid={!!errors.unitCost}
+          />
+        </Field>
         <div className="grid grid-cols-2 gap-4">
-          <Field label={t('New price per {unit}', { unit: material.unit })} required error={errors.unitCost}>
-            <MoneyInput value={form.price} onChange={(price) => setForm((f) => ({ ...f, price }))} invalid={!!errors.unitCost} data-autofocus />
-          </Field>
           <Field label={t('From date')} required error={errors.effectiveDate}>
             <Input type="date" value={form.date} onChange={(e) => setForm((f) => ({ ...f, date: e.target.value }))} />
           </Field>
@@ -102,6 +116,7 @@ export function PriceForm({ open, onClose, material }: { open: boolean; onClose:
  */
 export function StockCountForm({ open, onClose, serviceId: initialServiceId }: { open: boolean; onClose: () => void; serviceId?: number | null }) {
   const money = useMoney();
+  const { defaultId } = useCurrencies();
   const t = useT();
   const f = useFormat();
   const { data: services } = useServiceOptions();
@@ -143,10 +158,13 @@ export function StockCountForm({ open, onClose, serviceId: initialServiceId }: {
     };
   }, [open, serviceId, date]);
 
-  const total = (lines ?? []).reduce((sum, l) => {
-    const q = parseQty(counts[l.materialId] ?? '');
-    return sum + (q !== null && l.unitCost ? lineTotal(q, l.unitCost) : 0);
-  }, 0);
+  // Each material is valued at its price, in the currency it was bought in: the total is by currency.
+  const total = sumByCurrency(
+    (lines ?? []).map((l) => {
+      const q = parseQty(counts[l.materialId] ?? '');
+      return { currencyId: l.currencyId ?? defaultId, amount: q !== null && l.unitCost ? lineTotal(q, l.unitCost) : 0 };
+    }),
+  );
   const filled = (lines ?? []).filter((l) => (counts[l.materialId] ?? '').trim() !== '').length;
 
   const save = async () => {
@@ -171,7 +189,12 @@ export function StockCountForm({ open, onClose, serviceId: initialServiceId }: {
         <>
           <FormError message={formError} />
           <div className="mr-2 text-right text-sm text-slate-500">
-            {t('Value of stock')} <span className="ml-1 text-lg font-semibold text-slate-900">{money(total)}</span>
+            {t('Value of stock')}{' '}
+            <Amounts
+              amounts={total}
+              empty={money(0, lines?.find((l) => l.currencyId)?.currencyId ?? defaultId)}
+              className="ml-1 text-lg font-semibold text-slate-900"
+            />
           </div>
           <CancelButton />
           <Button variant="primary" loading={saving} disabled={!serviceId || !lines?.length} onClick={() => void save()}>
@@ -258,8 +281,8 @@ export function StockCountForm({ open, onClose, serviceId: initialServiceId }: {
                             aria-label={t('Counted quantity of {name}', { name: l.materialName })}
                           />
                         </td>
-                        <td className="num text-slate-600">{l.unitCost !== null ? money(l.unitCost) : '—'}</td>
-                        <td className="num font-medium">{q !== null && l.unitCost !== null ? money(lineTotal(q, l.unitCost)) : '—'}</td>
+                        <td className="num text-slate-600">{l.unitCost !== null ? money(l.unitCost, l.currencyId) : '—'}</td>
+                        <td className="num font-medium">{q !== null && l.unitCost !== null ? money(lineTotal(q, l.unitCost), l.currencyId) : '—'}</td>
                       </tr>
                     );
                   })}
