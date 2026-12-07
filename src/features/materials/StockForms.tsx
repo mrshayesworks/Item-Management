@@ -1,5 +1,5 @@
 import { todayLocal } from '@shared/dates';
-import { centsToInput, lineTotal, parseMoney, parseQty, toMain } from '@shared/money';
+import { centsToInput, lineTotal, parseMoney, parseQty, quantityUsed, toMain } from '@shared/money';
 import type { MaterialListItem, StockCountDraftLine } from '@shared/types';
 import { ClipboardList, Info, Tag } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -14,6 +14,30 @@ import { useFormat, useT } from '@/lib/i18n';
 import { MoneyCurrencyInput, MoneyMain } from '../shared/currency';
 import { FormError, useSubmit } from '../shared/forms';
 import { useServiceOptions } from '../shared/pickers';
+
+/**
+ * How much of a material was used since its last count: last count + bought since − counted now. Red below zero:
+ * the count holds more than that, so an order may be missing (or the count is wrong).
+ */
+export function UsedQty({ lastCount, bought, counted, unit }: { lastCount: number | null; bought: number; counted: number | null; unit: string }) {
+  const t = useT();
+  const f = useFormat();
+  const used = quantityUsed(lastCount, bought, counted);
+  if (used === null) return <>—</>;
+  if (used >= 0) {
+    return (
+      <>
+        {f.qty(used)} {unit}
+      </>
+    );
+  }
+  return (
+    <span className="text-rose-700" title={t('More than the last count plus what was bought since. Is an order missing, or is the count wrong?')}>
+      {f.qty(used)} {unit}
+      <div className="text-xs font-medium">{t('Order missing?')}</div>
+    </span>
+  );
+}
 
 /** Change a material's price from a date (kept in the price history). */
 export function PriceForm({ open, onClose, material }: { open: boolean; onClose: () => void; material: MaterialListItem | null }) {
@@ -208,7 +232,8 @@ export function StockCountForm({ open, onClose, serviceId: initialServiceId }: {
         <div className="space-y-5">
           <Hint icon={Info}>
             {t('Restaurants calculate their real food cost like this:')} <b>{t('stock at the start + purchases − stock at the end')}</b>.{' '}
-            {t('Count at the end of each week or month (after closing) to get exact numbers in Analysis → Restaurant.')}
+            {t('Count at the end of each week or month (after closing) to get exact numbers in Analysis → Restaurant.')}{' '}
+            {t('Food bought after a count is counted at the next count, when you know how much of it was used.')}
           </Hint>
           <div className="grid grid-cols-3 gap-4">
             {restaurants.length > 1 && (
@@ -245,6 +270,9 @@ export function StockCountForm({ open, onClose, serviceId: initialServiceId }: {
                     <th className="text-right">{t('Last count')}</th>
                     <th className="text-right">{t('Bought since')}</th>
                     <th className="w-44">{t('Counted now')}</th>
+                    <th className="text-right" title={t('Last count + bought since − counted now')}>
+                      {t('Used')}
+                    </th>
                     <th className="text-right">{t('Price')}</th>
                     <th className="text-right">{t('Value')}</th>
                   </tr>
@@ -279,6 +307,9 @@ export function StockCountForm({ open, onClose, serviceId: initialServiceId }: {
                             invalid={!!errors[`lines.${i}.quantity`]}
                             aria-label={t('Counted quantity of {name}', { name: l.materialName })}
                           />
+                        </td>
+                        <td className="num text-slate-600">
+                          <UsedQty lastCount={l.lastCountQty} bought={l.purchasedSince} counted={q} unit={l.unit} />
                         </td>
                         <td className="num text-slate-600">{l.unitCost !== null ? money(l.unitCost, l.currencyId) : '—'}</td>
                         <td className="num font-medium">

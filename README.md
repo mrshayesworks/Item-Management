@@ -50,15 +50,24 @@ A restaurant cannot know how much of each ingredient every dish uses, so the pro
 **periodic inventory method** of restaurant accounting (Uniform System of Accounts for Restaurants):
 
 ```
-Food cost (cost of food sold) = Stock at the start + Purchases in the period − Stock at the end
-Food cost %                   = Food cost ÷ Food sales            (usual range 28–35 %)
+Food used from one count to the next = Stock at the first count + Food bought in between − Stock at the next count
+Food cost %                          = Food cost ÷ Food sales            (usual range 28–35 %)
 ```
 
 - Link food materials or orders to the restaurant service ("Used for").
-- Optionally count the stock at the end of each week or month: **Materials → Stock counts**.
-  Each count is valued at the material prices of that day.
-- With counts at both ends of a period the exact formula is used; without them, the food cost is the
-  purchases made for the restaurant in the period. The report always says which method was used.
+- Count the stock at the end of each week or month: **Materials → Stock counts**. Each count is
+  valued at the material prices of that day; the column *Used* shows last count + bought since −
+  counted now for each material (in red when the count is higher: an order may be missing).
+- The food used between two counts is the food cost of the sales made between them. When a report
+  period covers only part of a count period, its food used is shared out by sales (by days when it
+  had no sales), so every report period, chart bar and the home page use the same numbers.
+- **Food bought after the last count is not a cost yet**: it is in stock until the next count shows
+  how much of it was used. The sales after the last count get an estimated food cost: their amount ×
+  the food cost % of the last count periods (at least 4 weeks of them); the next count replaces it.
+- Before the first count the stock is taken as empty before the first order. When nothing was
+  bought before the first count (or it holds more than was bought), it is the starting stock.
+  Without any stock count, the food cost is the food bought for the restaurant in the period.
+- The report shows the calculation count period by count period (`electron/services/foodcost.ts`).
 
 Normal services instead use the materials recorded on each sale, at their price on the sale date.
 
@@ -148,7 +157,8 @@ electron/            main process (Node)
   translate.ts       tr() for messages of the main process
   db/                sql.js wrapper (atomic saving) and schema migrations
   services/          business rules: materials, purchases, services, sales, contacts,
-                     payments, analysis, stock counts, dashboard, sample data
+                     payments, analysis, restaurant food cost (foodcost.ts), stock counts,
+                     dashboard, sample data
 shared/              types, API contract, money, date and language-file helpers (both sides);
                      theme.ts: theme colors (OKLCH palettes), text sizes, font choices
 src/                 user interface (React)

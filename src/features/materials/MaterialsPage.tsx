@@ -35,7 +35,7 @@ import { PurchasesTable, centsToNumber, useCsvExport } from '../shared/tables';
 /** Non-breaking spaces inside a date, so a small grey line can wrap before the date but not inside it. */
 const keepTogether = (text: string) => text.replace(/ /g, '\u00a0');
 import { MaterialForm } from './MaterialForm';
-import { StockCountForm } from './StockForms';
+import { StockCountForm, UsedQty } from './StockForms';
 
 type Tab = 'list' | 'orders' | 'stock';
 
@@ -494,7 +494,7 @@ function StockCounts({ onNew }: { onNew: () => void }) {
   const remove = async (id: number) => {
     const ok = await confirm({
       title: t('Delete this stock count?'),
-      message: t('Food cost for its period will be calculated from purchases only.'),
+      message: t('The food cost is then calculated from the counts before and after it.'),
       confirmText: t('Delete count'),
     });
     if (!ok) return;
@@ -528,7 +528,7 @@ function StockCounts({ onNew }: { onNew: () => void }) {
           <EmptyState icon={ClipboardList} title={t('No stock counts yet')} text={t('Make your first count at the end of this week or month.')} />
         </div>
       ) : (
-        <div className="grid grid-cols-1 gap-5 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+        <div className="grid grid-cols-1 gap-5 xl:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
           <Card title={t('Counts')} flush>
             <table className="table-base">
               <thead>
@@ -559,36 +559,60 @@ function StockCounts({ onNew }: { onNew: () => void }) {
             {!detail ? (
               <p className="px-5 pb-5 text-sm text-slate-500">{t('Click a count to see what was counted.')}</p>
             ) : (
-              <table className="table-base">
-                <thead>
-                  <tr>
-                    <th>{t('Material')}</th>
-                    <th className="text-right">{t('Quantity')}</th>
-                    <th className="text-right">{t('Price')}</th>
-                    <th className="text-right">{t('Value')}</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {detail.lines.map((l) => (
-                    <tr key={l.materialId}>
-                      <td>{l.materialName}</td>
-                      <td className="num">
-                        {f.qty(l.quantity)} {l.unit}
-                      </td>
-                      <td className="num">{money(l.unitCost, l.currencyId)}</td>
-                      <td className="num font-medium">
-                        <MoneyMain cents={l.value} currencyId={l.currencyId} rate={l.rate} />
-                      </td>
+              <div className="overflow-x-auto">
+                <table className="table-base">
+                  <thead>
+                    <tr>
+                      <th>{t('Material')}</th>
+                      <th className="text-right">{t('Last count')}</th>
+                      <th className="text-right">{t('Bought since')}</th>
+                      <th className="text-right">{t('Counted')}</th>
+                      <th className="text-right" title={t('Last count + bought since − counted now')}>
+                        {t('Used')}
+                      </th>
+                      <th className="text-right">{t('Value')}</th>
                     </tr>
-                  ))}
-                </tbody>
-                <tfoot>
-                  <tr>
-                    <td colSpan={3}>{t('Total value')}</td>
-                    <td className="num">{mainMoney(detail.value)}</td>
-                  </tr>
-                </tfoot>
-              </table>
+                  </thead>
+                  <tbody>
+                    {detail.lines.map((l) => (
+                      <tr key={l.materialId}>
+                        <td>{l.materialName}</td>
+                        <td className="num text-slate-600">
+                          {l.lastCountQty !== null ? (
+                            <>
+                              {f.qty(l.lastCountQty)} {l.unit}
+                              <div className="text-xs text-slate-400">{f.date(l.lastCountDate)}</div>
+                            </>
+                          ) : (
+                            '—'
+                          )}
+                        </td>
+                        <td className="num text-slate-600">
+                          {f.qty(l.purchasedSince)} {l.unit}
+                        </td>
+                        <td className="num font-medium text-slate-900">
+                          {f.qty(l.quantity)} {l.unit}
+                        </td>
+                        <td className="num text-slate-600">
+                          <UsedQty lastCount={l.lastCountQty} bought={l.purchasedSince} counted={l.quantity} unit={l.unit} />
+                        </td>
+                        <td className="num font-medium">
+                          <MoneyMain cents={l.value} currencyId={l.currencyId} rate={l.rate} />
+                          <div className="text-xs font-normal text-slate-400">
+                            {t('{price} per {unit}', { price: money(l.unitCost, l.currencyId), unit: l.unit })}
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                  <tfoot>
+                    <tr>
+                      <td colSpan={5}>{t('Total value')}</td>
+                      <td className="num">{mainMoney(detail.value)}</td>
+                    </tr>
+                  </tfoot>
+                </table>
+              </div>
             )}
           </Card>
         </div>

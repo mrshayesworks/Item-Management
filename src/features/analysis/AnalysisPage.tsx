@@ -44,13 +44,22 @@ type Period = { from: string; to: string; groupBy: GroupBy };
 const COST_METHOD_TEXT: Record<CostMethod, string> = {
   usage: msg('Materials recorded on each sale'),
   inventory: msg('Opening stock + purchases − closing stock'),
+  estimate: msg('Stock counts; the sales after the last count are estimated with the food cost % of the counts before'),
   purchases: msg('Purchases linked to the service (no stock counts)'),
 };
 
 const COST_METHOD_SHORT: Record<CostMethod, string> = {
   usage: msg('used'),
   inventory: msg('stock counts'),
+  estimate: msg('counts + estimate'),
   purchases: msg('purchases'),
+};
+
+/** Under the food cost of a restaurant: how it was found. */
+const FOOD_COST_SOURCE: Record<RestaurantAnalysis['costMethod'], string> = {
+  inventory: msg('from stock counts'),
+  estimate: msg('stock counts + estimate'),
+  purchases: msg('from purchases'),
 };
 
 export function AnalysisPage() {
@@ -449,7 +458,8 @@ function RestaurantReport({ serviceId, period }: { serviceId: number; period: Pe
       labels: (r?.series ?? []).map((s) => f.bucket(s.key, r?.period.groupBy ?? 'day')),
       series: [
         { label: t('Sales'), values: (r?.series ?? []).map((s) => s.sales), color: SERIES.blue },
-        { label: t('Food purchases'), values: (r?.series ?? []).map((s) => s.purchases), color: SERIES.orange },
+        { label: t('Food cost'), values: (r?.series ?? []).map((s) => s.foodCost), color: SERIES.orange },
+        { label: t('Food purchases'), values: (r?.series ?? []).map((s) => s.purchases), color: SERIES.yellow },
       ],
     }),
     [r?.series, r?.period.groupBy, f, t],
@@ -477,7 +487,7 @@ function RestaurantReport({ serviceId, period }: { serviceId: number; period: Pe
         <StatCard
           label={t('Food cost')}
           value={money(r.cogs)}
-          sub={r.costMethod === 'inventory' ? t('from stock counts') : t('from purchases')}
+          sub={t(FOOD_COST_SOURCE[r.costMethod])}
           icon={ShoppingBasket}
           tone="amber"
         />
@@ -497,7 +507,7 @@ function RestaurantReport({ serviceId, period }: { serviceId: number; period: Pe
         />
       </div>
 
-      <div className="grid grid-cols-1 gap-5 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+      <div className="grid grid-cols-1 gap-5 xl:grid-cols-3">
         <Card title={t('Food cost percentage')} subtitle={t('Cost of food sold ÷ food sales: the key number for restaurants')} icon={ChefHat}>
           <div className="mb-4 text-[3.2rem] font-semibold leading-none tracking-tight text-slate-900">{f.pct(r.foodCostPct)}</div>
           <FoodCostMeter ratio={r.foodCostPct} low={FOOD_COST_BENCHMARK.low} high={FOOD_COST_BENCHMARK.high} />
@@ -505,52 +515,20 @@ function RestaurantReport({ serviceId, period }: { serviceId: number; period: Pe
         <Card
           title={t('How the food cost was calculated')}
           icon={ClipboardList}
+          className="xl:col-span-2"
           actions={
             <Button size="sm" variant="soft" icon={ClipboardList} onClick={() => setCounting(true)}>
               {t('Count stock')}
             </Button>
           }
         >
-          {r.costMethod === 'inventory' && r.openingStock && r.closingStock ? (
-            <div className="space-y-1 text-[0.95rem]">
-              <CalcRow
-                label={
-                  r.openingStock.value === 0
-                    ? t('Stock at the start (nothing yet)')
-                    : t('Stock at the start (count of {date})', { date: f.date(r.openingStock.date) })
-                }
-                value={money(r.openingStock.value)}
-              />
-              <CalcRow sign="+" label={t('Food purchases in the period')} value={money(r.purchases)} />
-              <CalcRow sign="−" label={t('Stock at the end (count of {date})', { date: f.date(r.closingStock.date) })} value={money(r.closingStock.value)} />
-              <CalcRow sign="=" strong label={t('Food cost')} value={money(r.cogs)} />
-              {r.closingStock.date < r.period.to && (
-                <p className="pt-2 text-xs text-amber-700">
-                  {t('The last count is from {date}; purchases after it are counted as used. Count on {end} for an exact result.', {
-                    date: f.date(r.closingStock.date),
-                    end: f.date(r.period.to),
-                  })}
-                </p>
-              )}
-              {r.cogs < 0 && <p className="pt-2 text-xs text-rose-700">{t('The food cost is negative: please check the stock counts and purchases.')}</p>}
-            </div>
-          ) : (
-            <div className="space-y-3 text-[0.95rem] text-slate-600">
-              <p>
-                {t('There are no stock counts at the start and end of this period, so the food cost is the food bought for this restaurant in the period:')}{' '}
-                <b className="text-slate-900">{money(r.purchases)}</b>.
-              </p>
-              <p className="text-sm">
-                {t('For the exact food cost, count your stock at the end of every week or month. Then: stock at the start + purchases − stock at the end.')}
-              </p>
-            </div>
-          )}
+          <FoodCostCalculation r={r} />
         </Card>
       </div>
 
       <div className="grid grid-cols-1 gap-5 xl:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
         <ChartCard
-          title={t('Sales and food purchases')}
+          title={t('Sales and food cost')}
           subtitle={t(GROUP_WORDS[r.period.groupBy])}
           type="bar"
           labels={salesChart.labels}
@@ -611,6 +589,142 @@ function RestaurantReport({ serviceId, period }: { serviceId: number; period: Pe
 
       <StockCountList r={r} onNew={() => setCounting(true)} />
       <StockCountForm open={counting} onClose={() => setCounting(false)} serviceId={serviceId} />
+    </div>
+  );
+}
+
+/**
+ * The food cost of a restaurant, count period by count period: stock at the first count + food bought in between −
+ * stock at the next count (electron/services/foodcost.ts).
+ */
+function FoodCostCalculation({ r }: { r: RestaurantAnalysis }) {
+  const t = useT();
+  const f = useFormat();
+  const money = useMainMoney();
+  if (r.costMethod === 'purchases') {
+    return (
+      <div className="space-y-3 text-[0.95rem] text-slate-600">
+        <p>
+          {t('There are no stock counts yet, so the food cost is the food bought for this restaurant in the period:')}{' '}
+          <b className="text-slate-900">{money(r.purchases)}</b>.
+        </p>
+        <p className="text-sm">
+          {t('For the exact food cost, count your stock at the end of every week or month. Then: stock at the start + purchases − stock at the end.')}
+        </p>
+      </div>
+    );
+  }
+  const before = r.uncounted.find((u) => u.side === 'before');
+  const after = r.uncounted.find((u) => u.side === 'after');
+  const negative = r.countPeriods.find((p) => p.used < 0);
+  const estimateText = (u: NonNullable<typeof after>) => {
+    const vars = {
+      date: f.date(u.countDate),
+      sales: money(u.sales),
+      percent: f.pct(u.rate),
+      from: f.date(u.rateFrom),
+      to: f.date(u.rateTo),
+      cost: money(u.cost),
+    };
+    if (u.side === 'after') {
+      return u.rate === null
+        ? t('Sales after the count of {date}: {sales}. Their food cost is not known yet: count your stock again.', vars)
+        : t(
+            'Sales after the count of {date}: {sales}. Their food cost is estimated at {percent} (the food cost from {from} to {to}): {cost}. Count your stock again for the exact amount.',
+            vars,
+          );
+    }
+    return u.rate === null
+      ? t('Sales before the first count ({date}): {sales}. Their food cost is not known.', vars)
+      : t('Sales before the first count ({date}): {sales}. Their food cost is estimated at {percent} (the food cost from {from} to {to}): {cost}.', vars);
+  };
+
+  return (
+    <div className="space-y-3">
+      <p className="text-sm text-slate-500">
+        {t('Food used from one count to the next: stock at the first count + food bought in between − stock at the next count.')}
+      </p>
+      {r.countPeriods.length > 0 && (
+        <div className="overflow-x-auto rounded-xl border border-slate-200">
+          <table className="table-base">
+            <thead>
+              <tr>
+                <th>{t('Count period')}</th>
+                <th className="num">{t('Stock at the start')}</th>
+                <th className="num">
+                  <span className="text-slate-400">+ </span>
+                  {t('Bought')}
+                </th>
+                <th className="num">
+                  <span className="text-slate-400">− </span>
+                  {t('Stock at the end')}
+                </th>
+                <th className="num">
+                  <span className="text-slate-400">= </span>
+                  {t('Food used')}
+                </th>
+                <th className="num">{t('Sales')}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {r.countPeriods.map((p) => (
+                <tr key={p.end.date}>
+                  <td className="whitespace-nowrap text-slate-700">
+                    {f.date(p.start ? p.start.date : p.firstDay)} → {f.date(p.end.date)}
+                    {!p.start && <div className="text-xs text-slate-400">{t('from the first order')}</div>}
+                  </td>
+                  <td className="num">{money(p.start?.value ?? 0)}</td>
+                  <td className="num">{money(p.orders)}</td>
+                  <td className="num">{money(p.end.value)}</td>
+                  <td className={cn('num font-medium', p.used < 0 ? 'text-rose-700' : 'text-slate-900')}>
+                    {money(p.used)}
+                    {p.partial && (
+                      <div className="text-xs font-normal text-slate-500">{t('in this period: {amount}', { amount: money(p.usedInReport) })}</div>
+                    )}
+                  </td>
+                  <td className="num">
+                    {money(p.sales)}
+                    {p.sales > 0 && <div className="text-xs text-slate-400">{t('food cost {percent}', { percent: f.pct(p.used / p.sales) })}</div>}
+                    {p.partial && (
+                      <div className="text-xs text-slate-500">{t('in this period: {amount}', { amount: money(p.salesInReport) })}</div>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {r.countPeriods.some((p) => p.partial) && (
+        <p className="text-xs text-slate-500">{t('A count period that is only partly in this period is shared out by its sales.')}</p>
+      )}
+      {before && before.sales > 0 && <p className="text-sm text-slate-600">{estimateText(before)}</p>}
+      {after && (
+        <div className="space-y-1 rounded-xl bg-amber-50 px-3 py-2 text-sm text-amber-900">
+          {after.sales > 0 && <p>{estimateText(after)}</p>}
+          {after.orders > 0 && (
+            <p>
+              {t('Food bought after the count of {date} ({amount}) is not a cost yet. It counts at your next count, when you know how much of it was used.', {
+                date: f.date(after.countDate),
+                amount: money(after.orders),
+              })}
+            </p>
+          )}
+        </div>
+      )}
+      {r.countPeriods.length === 0 && r.uncounted.length === 0 ? (
+        <p className="text-sm text-slate-500">{t('No sales and no food bought for this restaurant in this period.')}</p>
+      ) : (
+        <CalcRow sign="=" strong label={t('Food cost in this period')} value={money(r.cogs)} />
+      )}
+      {negative && (
+        <p className="text-xs text-rose-700">
+          {t('From {from} to {to} the food used is below zero: an order may be missing, or a count may be wrong. Open the count in Materials → Stock counts to check each material.', {
+            from: f.date(negative.start ? negative.start.date : negative.firstDay),
+            to: f.date(negative.end.date),
+          })}
+        </p>
+      )}
     </div>
   );
 }

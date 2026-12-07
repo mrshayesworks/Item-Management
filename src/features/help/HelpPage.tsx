@@ -141,7 +141,9 @@ function useTopics(): Topic[] {
       steps: [
         t('At the end of a week or month, after closing, open Materials → Stock counts → New stock count.'),
         t('Write how much of each ingredient is left. Leave a line empty if you did not count it.'),
+        t('The column “Used” shows: last count + bought since − counted now. Red means the count is higher than that: an order may be missing.'),
         t('Save. The value of the stock is calculated with the prices of that day.'),
+        t('Food you buy after a count is not a cost yet: it counts at the next count. Until then, the sales after the last count get an estimated food cost.'),
       ],
       tip: t('Count on the same day every week or month for the best results.'),
     },

@@ -4,11 +4,12 @@ import path from 'path';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { AppDatabase, loadSqlJs, openDatabaseFile } from '../electron/db/database';
 import { SCHEMA_VERSION, currentVersion, migrate } from '../electron/db/migrations';
-import { analysisOverview, restaurantAnalysis, restaurantCost } from '../electron/services/analysis';
+import { analysisOverview, restaurantAnalysis } from '../electron/services/analysis';
 import { contactOptions, createContact, deleteContact, getContact, listContacts, updateContact } from '../electron/services/contacts';
 import { defaultCurrencyId } from '../electron/services/currencies';
 import { dashboardSummary } from '../electron/services/dashboard';
 import { isDatabaseEmpty, seedDemoData } from '../electron/services/demo';
+import { restaurantFoodCost } from '../electron/services/foodcost';
 import {
   addPrice,
   createMaterial,
@@ -626,19 +627,22 @@ describe('restaurant food cost', () => {
       () => createStockCount(db, { serviceId: restaurant.id, countDate: '2026-01-31', lines: [{ materialId: chicken.id, quantity: 1 }] }),
       'DUPLICATE',
     );
-    // January: nothing was bought before, so opening stock = 0 → 0 + 250 − 50 = 200
+    // January: the stock was empty before the first order (3 Jan) → 0 + 250 − 50 = 200
     r = restaurantAnalysis(db, { serviceId: restaurant.id, from: '2026-01-01', to: '2026-01-31', groupBy: 'week' });
-    expect(r).toMatchObject({ costMethod: 'inventory', cogs: cents(200), grossProfit: cents(800) });
-    expect(r.closingStock).toEqual({ date: '2026-01-31', value: cents(50) });
+    expect(r).toMatchObject({ costMethod: 'inventory', cogs: cents(200), grossProfit: cents(800), uncounted: [] });
+    expect(r.countPeriods).toEqual([
+      expect.objectContaining({ start: null, end: { date: '2026-01-31', value: cents(50) }, firstDay: '2026-01-03', orders: cents(250), used: cents(200), sales: cents(1000), partial: false }),
+    ]);
 
     // February: opening 50 + purchases 60 − closing 20 = 90
     buy('2026-02-10', 10, 6);
     addPrice(db, { materialId: chicken.id, effectiveDate: '2026-02-01', unitCost: cents(6) });
     createStockCount(db, { serviceId: restaurant.id, countDate: '2026-02-28', lines: [{ materialId: chicken.id, quantity: 3.333 }] });
-    const feb = restaurantCost(db, restaurant.id, '2026-02-01', '2026-02-28');
-    expect(feb).toMatchObject({ method: 'inventory', purchases: cents(60), opening: { date: '2026-01-31', value: cents(50) } });
-    expect(feb.closing?.value).toBe(cents(20));
-    expect(feb.cogs).toBe(cents(90));
+    const feb = restaurantFoodCost(db, restaurant.id, '2026-02-01', '2026-02-28');
+    expect(feb).toMatchObject({ method: 'inventory', purchases: cents(60), cost: cents(90) });
+    expect(feb.periods).toEqual([
+      expect.objectContaining({ start: { date: '2026-01-31', value: cents(50) }, end: { date: '2026-02-28', value: cents(20) }, orders: cents(60), used: cents(90) }),
+    ]);
   });
 });
 

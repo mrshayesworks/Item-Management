@@ -690,6 +690,42 @@ const SCRIPT = String.raw`
       await waitFor(() => !topDialog(), 'details closed');
       expect(!document.getElementById('print-root') || !document.getElementById('print-root').textContent, 'the receipt to print is removed when closed');
     });
+
+    await step('restaurant food cost by count period: food bought after the last count waits for the next count; the column "Used" of the count form', async () => {
+      const day = (offset) => {
+        const t = new Date();
+        t.setDate(t.getDate() + offset);
+        return t.getFullYear() + '-' + String(t.getMonth() + 1).padStart(2, '0') + '-' + String(t.getDate()).padStart(2, '0');
+      };
+      const cafe = (await call('services.list', {})).find((s) => s.name === 'Garage café').id;
+      const flour = (await call('materials.create', { name: 'Flour', unit: 'kg', defaultServiceId: cafe })).id;
+      const order = (date, kg) => call('purchases.create', { materialId: flour, serviceId: cafe, orderDate: date, quantity: kg, unitCost: 200, paymentMethod: 'cash', amountPaid: kg * 200 });
+      await order(day(-2), 10);
+      await call('sales.create', { serviceId: cafe, saleDate: day(-1), quantity: 1, unitPrice: 10000, paymentMethod: 'cash', amountPaid: 10000 });
+      // 4 kg left of the 10 kg bought: 12.00 of food used for 100.00 of sales (12 %).
+      await call('stock.create', { serviceId: cafe, countDate: day(-1), lines: [{ materialId: flour, quantity: 4 }] });
+      await order(day(0), 10);
+      // 12.00 up to the count, and today's sale of 125.50 at 12 % (an estimate); the 20.00 bought today is not a cost yet.
+      const r = await call('analysis.restaurant', { serviceId: cafe, from: day(-2), to: day(0), groupBy: 'day' });
+      expect(r.costMethod === 'estimate' && r.cogs === 1200 + 1506 && r.purchases === 4000, 'food cost: ' + JSON.stringify({ method: r.costMethod, cogs: r.cogs, purchases: r.purchases }));
+      expect(r.countPeriods.length === 1 && r.countPeriods[0].used === 1200, 'count period: ' + JSON.stringify(r.countPeriods));
+      expect(r.uncounted.length === 1 && r.uncounted[0].orders === 2000 && r.uncounted[0].sales === 12550, 'after the count: ' + JSON.stringify(r.uncounted));
+      await go('#/analysis?tab=restaurant');
+      await waitFor(() => document.body.textContent.includes('How the food cost was calculated') && document.body.textContent.includes('is not a cost yet'), 'the food bought after the count explained');
+
+      // The count form: last count 4 kg + bought since 10 kg − counted now = used.
+      await go('#/materials?tab=stock&new=1');
+      const d = await dialogWith('Count your stock');
+      const input = await waitFor(() => d.querySelector('input[aria-label="Counted quantity of Flour"]'), 'the line of the flour');
+      const row = input.closest('tr');
+      setValue(input, '11');
+      await waitFor(() => row.textContent.includes('3 kg') && !row.textContent.includes('Order missing?'), 'used: 4 + 10 − 11 = 3 kg');
+      setValue(input, '15');
+      await waitFor(() => row.textContent.includes('Order missing?'), 'more than the last count and the orders: an order may be missing');
+      setValue(input, '');
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      await waitFor(() => !topDialog(), 'count form closed');
+    });
   } catch (e) {
     // the failing step is already in the log
   }
