@@ -1,5 +1,5 @@
 import { todayLocal } from '@shared/dates';
-import { centsToInput, lineTotal, parseMoney, parseQty, sumByCurrency } from '@shared/money';
+import { centsToInput, lineTotal, parseMoney, parseQty, toMain } from '@shared/money';
 import type { MaterialListItem, StockCountDraftLine } from '@shared/types';
 import { ClipboardList, Info, Tag } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -9,9 +9,9 @@ import { LoadingBlock } from '@/components/ui/Feedback';
 import { Field, Input, QtyInput, Select } from '@/components/ui/Form';
 import { CancelButton, Modal } from '@/components/ui/Overlay';
 import { api } from '@/lib/api';
-import { useCurrencies, useMoney } from '@/lib/currencies';
+import { useCurrencies, useMainMoney, useMoney } from '@/lib/currencies';
 import { useFormat, useT } from '@/lib/i18n';
-import { Amounts, MoneyCurrencyInput } from '../shared/currency';
+import { MoneyCurrencyInput, MoneyMain } from '../shared/currency';
 import { FormError, useSubmit } from '../shared/forms';
 import { useServiceOptions } from '../shared/pickers';
 
@@ -116,7 +116,8 @@ export function PriceForm({ open, onClose, material }: { open: boolean; onClose:
  */
 export function StockCountForm({ open, onClose, serviceId: initialServiceId }: { open: boolean; onClose: () => void; serviceId?: number | null }) {
   const money = useMoney();
-  const { defaultId } = useCurrencies();
+  const mainMoney = useMainMoney();
+  const { rate: currencyRate } = useCurrencies();
   const t = useT();
   const f = useFormat();
   const { data: services } = useServiceOptions();
@@ -158,13 +159,15 @@ export function StockCountForm({ open, onClose, serviceId: initialServiceId }: {
     };
   }, [open, serviceId, date]);
 
-  // Each material is valued at its price, in the currency it was bought in: the total is by currency.
-  const total = sumByCurrency(
-    (lines ?? []).map((l) => {
-      const q = parseQty(counts[l.materialId] ?? '');
-      return { currencyId: l.currencyId ?? defaultId, amount: q !== null && l.unitCost ? lineTotal(q, l.unitCost) : 0 };
-    }),
-  );
+  // Each material is valued at its price, in the currency it was bought in; the total is in the main currency, at
+  // today's rates (as the count is saved). Unknown while a rate is not set.
+  let total: number | null = 0;
+  for (const l of lines ?? []) {
+    const q = parseQty(counts[l.materialId] ?? '');
+    if (q === null || !l.unitCost) continue;
+    const inMain = toMain(lineTotal(q, l.unitCost), currencyRate(l.currencyId));
+    total = total === null || inMain === null ? null : total + inMain;
+  }
   const filled = (lines ?? []).filter((l) => (counts[l.materialId] ?? '').trim() !== '').length;
 
   const save = async () => {
@@ -190,11 +193,7 @@ export function StockCountForm({ open, onClose, serviceId: initialServiceId }: {
           <FormError message={formError} />
           <div className="mr-2 text-right text-sm text-slate-500">
             {t('Value of stock')}{' '}
-            <Amounts
-              amounts={total}
-              empty={money(0, lines?.find((l) => l.currencyId)?.currencyId ?? defaultId)}
-              className="ml-1 text-lg font-semibold text-slate-900"
-            />
+            <span className="ml-1 text-lg font-semibold text-slate-900">{total === null ? '—' : mainMoney(total)}</span>
           </div>
           <CancelButton />
           <Button variant="primary" loading={saving} disabled={!serviceId || !lines?.length} onClick={() => void save()}>
@@ -282,7 +281,13 @@ export function StockCountForm({ open, onClose, serviceId: initialServiceId }: {
                           />
                         </td>
                         <td className="num text-slate-600">{l.unitCost !== null ? money(l.unitCost, l.currencyId) : '—'}</td>
-                        <td className="num font-medium">{q !== null && l.unitCost !== null ? money(lineTotal(q, l.unitCost), l.currencyId) : '—'}</td>
+                        <td className="num font-medium">
+                          {q !== null && l.unitCost !== null ? (
+                            <MoneyMain cents={lineTotal(q, l.unitCost)} currencyId={l.currencyId} rate={currencyRate(l.currencyId)} />
+                          ) : (
+                            '—'
+                          )}
+                        </td>
                       </tr>
                     );
                   })}

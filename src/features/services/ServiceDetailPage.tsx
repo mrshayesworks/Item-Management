@@ -1,4 +1,4 @@
-import { lineTotal, sumByCurrency } from '@shared/money';
+import { convertAmount, lineTotal } from '@shared/money';
 import { ArrowLeft, BarChart3, CalendarClock, Hash, Pencil, Plus, ReceiptText, Trash2, TrendingUp, UtensilsCrossed, Wrench } from 'lucide-react';
 import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
@@ -6,17 +6,19 @@ import { Button } from '@/components/ui/Button';
 import { Badge, Card, Hint, PageHeader, Pagination, StatCard, TypeBadge } from '@/components/ui/Display';
 import { ErrorState, LoadingBlock, useConfirm, useToast } from '@/components/ui/Feedback';
 import { api, errorMessage } from '@/lib/api';
-import { useMoney } from '@/lib/currencies';
+import { useCurrencies, useMainMoney, useMoney } from '@/lib/currencies';
 import { useQuery } from '@/lib/hooks';
 import { useFormat, useT } from '@/lib/i18n';
 import { useActions } from '../actions/ActionsProvider';
-import { Amounts } from '../shared/currency';
+import { MainCurrencyNote } from '../shared/currency';
 import { SalesTable } from '../shared/tables';
 import { ServiceForm } from './ServiceForm';
 
 export function ServiceDetailPage() {
   const id = Number(useParams().id);
   const money = useMoney();
+  const mainMoney = useMainMoney();
+  const { rate: currencyRate } = useCurrencies();
   const t = useT();
   const f = useFormat();
   const navigate = useNavigate();
@@ -31,10 +33,22 @@ export function ServiceDetailPage() {
   if (error && !s) return <ErrorState error={error} onRetry={reload} />;
   if (!s) return <LoadingBlock />;
 
-  // The materials' cost of one unit, by currency (each material in the currency of its price, never added together).
-  const unitCosts = sumByCurrency(
-    s.materials.flatMap((m) => (m.currentPrice !== null && m.currencyId ? [{ currencyId: m.currencyId, amount: lineTotal(m.quantity, m.currentPrice) }] : [])),
-  );
+  // The materials' cost of one unit in the currency of the service: materials bought in another currency are
+  // converted at today's rates (unknown while a rate is not set).
+  const serviceRate = currencyRate(s.currencyId);
+  let unitCost: number | null = 0;
+  let converted = false;
+  for (const m of s.materials) {
+    if (m.currentPrice === null || !m.currencyId) continue;
+    const cost = lineTotal(m.quantity, m.currentPrice);
+    if (m.currencyId === s.currencyId) {
+      if (unitCost !== null) unitCost += cost;
+      continue;
+    }
+    converted = true;
+    const rate = currencyRate(m.currencyId);
+    unitCost = unitCost !== null && rate && serviceRate ? unitCost + convertAmount(cost, rate, serviceRate) : null;
+  }
   const unit = s.unit || t('unit');
   const remove = async () => {
     const ok = await confirm({ title: t('Delete "{name}"?', { name: s.name }), message: t('This service will be removed.'), confirmText: t('Delete service') });
@@ -83,9 +97,9 @@ export function ServiceDetailPage() {
         }
       />
       <div className="mb-5 grid grid-cols-2 gap-3 xl:grid-cols-4">
-        {/* Revenue by currency (sales can be in another currency than the usual price). */}
-        <StatCard label={t('Revenue this month')} value={<Amounts amounts={s.monthRevenue} empty={money(0, s.currencyId)} />} icon={TrendingUp} tone="green" />
-        <StatCard label={t('Revenue (all time)')} value={<Amounts amounts={s.revenueTotal} empty={money(0, s.currencyId)} />} icon={ReceiptText} />
+        {/* Revenue in the main currency (each sale at its own rate; sales can be in another currency than the price). */}
+        <StatCard label={t('Revenue this month')} value={mainMoney(s.monthRevenue)} icon={TrendingUp} tone="green" />
+        <StatCard label={t('Revenue (all time)')} value={mainMoney(s.revenueTotal)} icon={ReceiptText} />
         <StatCard label={t('Number of sales')} value={s.salesCount} icon={Hash} tone="sky" />
         <StatCard
           label={t('Usual price')}
@@ -95,6 +109,7 @@ export function ServiceDetailPage() {
           tone="violet"
         />
       </div>
+      <MainCurrencyNote className="-mt-2 mb-5" />
 
       {s.type === 'normal' ? (
         <Card className="mb-5" title={t('Usual materials for one {unit}', { unit })} subtitle={t('Filled in automatically when you record a sale of this service.')}>
@@ -129,10 +144,11 @@ export function ServiceDetailPage() {
                 </tbody>
                 <tfoot>
                   <tr>
-                    <td colSpan={3}>{t('Estimated material cost per {unit}', { unit })}</td>
-                    <td className="num">
-                      <Amounts amounts={unitCosts} empty={money(0, s.currencyId)} />
+                    <td colSpan={3}>
+                      {t('Estimated material cost per {unit}', { unit })}
+                      {converted && <div className="text-xs font-normal text-slate-500">{t('Converted at today’s exchange rates.')}</div>}
                     </td>
+                    <td className="num">{unitCost === null ? '—' : money(unitCost, s.currencyId)}</td>
                   </tr>
                 </tfoot>
               </table>

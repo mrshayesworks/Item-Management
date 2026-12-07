@@ -16,6 +16,7 @@ import { MaterialDetailPage } from '@/features/materials/MaterialDetailPage';
 import { MaterialsPage } from '@/features/materials/MaterialsPage';
 import { ServiceDetailPage } from '@/features/services/ServiceDetailPage';
 import { SalesPage } from '@/features/services/SalesPage';
+import { MissingRatesDialog } from '@/features/settings/MissingRatesDialog';
 import { SettingsPage } from '@/features/settings/SettingsPage';
 import { WelcomeScreen } from '@/features/settings/WelcomeScreen';
 import { TransactionsPage } from '@/features/transactions/TransactionsPage';
@@ -99,6 +100,7 @@ function Shell() {
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </AppLayout>
+      <MissingRatesDialog />
     </ActionsProvider>
   );
 }

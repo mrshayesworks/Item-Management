@@ -1,4 +1,5 @@
 import { paymentMethodLabel } from '@shared/constants';
+import { toMain } from '@shared/money';
 import type { LedgerItem, PurchaseListItem, SaleListItem } from '@shared/types';
 import { ArrowDownLeft, ArrowUpRight, HandCoins, Package, Pencil, Printer, ReceiptText, UtensilsCrossed, Wallet } from 'lucide-react';
 import type { ReactNode } from 'react';
@@ -7,13 +8,28 @@ import { MethodLabel, SignedAmount, StatusBadge, TypeBadge } from '@/components/
 import { EmptyState, useToast } from '@/components/ui/Feedback';
 import { api, errorMessage } from '@/lib/api';
 import { cn } from '@/lib/cn';
-import { useMoney } from '@/lib/currencies';
+import { useCurrencies, useMoney } from '@/lib/currencies';
 import { useFormat, useT } from '@/lib/i18n';
 import { useActions } from '../actions/ActionsProvider';
 import { ContactCell, contactLabel } from './contact';
+import { MoneyMain } from './currency';
 
 function TableShell({ children, className }: { children: ReactNode; className?: string }) {
   return <div className={cn('overflow-x-auto', className)}>{children}</div>;
+}
+
+/** Under an amount in another currency than the main one: its value in the main currency, at the record's rate. */
+function MainValue({ cents, currencyId, rate }: { cents: number; currencyId: number; rate: number | null }) {
+  const t = useT();
+  const money = useMoney();
+  const { defaultId } = useCurrencies();
+  if (currencyId === defaultId) return null;
+  const inMain = toMain(cents, rate);
+  return (
+    <div className="whitespace-nowrap text-xs font-normal text-slate-400">
+      ≈ {inMain === null ? t('rate not set') : money(inMain, defaultId)}
+    </div>
+  );
 }
 
 export function SalesTable({
@@ -74,9 +90,9 @@ export function SalesTable({
                   <ContactCell name={s.buyerName} company={s.buyerCompany} phone={s.buyerPhone} />
                 </td>
               )}
-              {/* Every amount of a sale is in its own currency. */}
+              {/* Every amount of a sale is in its own currency; the total also in the main currency, at the sale's rate. */}
               <td className="num font-semibold text-slate-900">
-                {money(s.total, s.currencyId)}
+                <MoneyMain cents={s.total} currencyId={s.currencyId} rate={s.rate} />
                 {s.quantity !== 1 && (
                   <div className="text-xs font-normal text-slate-500">
                     {f.qty(s.quantity)} × {money(s.unitPrice, s.currencyId)}
@@ -85,16 +101,9 @@ export function SalesTable({
               </td>
               {!compact && (
                 <td className="num text-slate-600">
+                  {/* Materials bought in another currency are already converted into the currency of the sale. */}
                   {s.serviceType === 'normal' ? (
-                    <>
-                      {(s.materialCost !== 0 || !s.otherCosts.length) && <div>{money(s.materialCost, s.currencyId)}</div>}
-                      {/* Materials bought in another currency: their cost stays in that currency. */}
-                      {s.otherCosts.map((c) => (
-                        <div key={c.currencyId} title={t('Materials bought in another currency')}>
-                          {money(c.amount, c.currencyId)}
-                        </div>
-                      ))}
-                    </>
+                    money(s.materialCost, s.currencyId)
                   ) : (
                     <span className="text-slate-300" title={t('Restaurant costs are analysed per period')}>
                       —
@@ -105,14 +114,7 @@ export function SalesTable({
               {!compact && (
                 <td className={cn('num', s.profit < 0 ? 'text-rose-700' : 'text-emerald-700')}>
                   {s.serviceType === 'normal' ? (
-                    <>
-                      {money(s.profit, s.currencyId)}
-                      {s.otherCosts.map((c) => (
-                        <div key={c.currencyId} className="text-xs text-rose-700" title={t('Materials bought in another currency')}>
-                          −{money(c.amount, c.currencyId)}
-                        </div>
-                      ))}
-                    </>
+                    money(s.profit, s.currencyId)
                   ) : (
                     <span className="text-slate-300">—</span>
                   )}
@@ -213,7 +215,9 @@ export function PurchasesTable({
                   )}
                 </td>
               )}
-              <td className="num font-semibold text-slate-900">{money(p.total, p.currencyId)}</td>
+              <td className="num font-semibold text-slate-900">
+                <MoneyMain cents={p.total} currencyId={p.currencyId} rate={p.rate} />
+              </td>
               <td>
                 <StatusBadge status={p.status} overdue={p.overdue} />
                 <div className="mt-0.5 text-xs text-slate-500">
@@ -286,6 +290,7 @@ export function LedgerTable({ rows, empty }: { rows: LedgerItem[]; empty?: React
                   note: r.note,
                   createdAt: r.createdAt,
                   currencyId: r.currencyId,
+                  rate: r.rate,
                 });
             };
             const kindText =
@@ -328,6 +333,7 @@ export function LedgerTable({ rows, empty }: { rows: LedgerItem[]; empty?: React
                 </td>
                 <td className="num">
                   <SignedAmount amount={r.amount} direction={r.direction} format={(cents) => money(cents, r.currencyId)} />
+                  <MainValue cents={r.amount} currencyId={r.currencyId} rate={r.rate} />
                 </td>
               </tr>
             );

@@ -12,7 +12,7 @@ import { api, errorMessage } from '@/lib/api';
 import { useCurrencies, useMoney } from '@/lib/currencies';
 import { useFormat, useT } from '@/lib/i18n';
 import { contactLabel } from '../shared/contact';
-import { MoneyCurrencyInput } from '../shared/currency';
+import { MoneyCurrencyInput, MoneyMain, RateField, useRecordRate } from '../shared/currency';
 import { FormError, useSubmit } from '../shared/forms';
 import { ContactPicker, useServiceOptions } from '../shared/pickers';
 
@@ -30,6 +30,8 @@ interface Bill {
   method: PaymentMethod;
   /** The currency of the sale or order: its total, what was paid and every payment of it are in this currency. */
   currencyId: number;
+  /** Its exchange rate: every payment of it is converted at this rate. */
+  rate: number | null;
 }
 
 /** Record (or correct) a payment for a sale or a material order. */
@@ -70,6 +72,7 @@ export function BillPaymentForm({
           paid: s.paid,
           method: s.paymentMethod,
           currencyId: s.currencyId,
+          rate: s.rate,
         };
       }
       if (purchaseId) {
@@ -82,6 +85,7 @@ export function BillPaymentForm({
           paid: p.paid,
           method: p.paymentMethod,
           currencyId: p.currencyId,
+          rate: p.rate,
         };
       }
       return null;
@@ -162,7 +166,7 @@ export function BillPaymentForm({
             <div className="mt-3 grid grid-cols-3 gap-2 text-sm">
               <div>
                 <div className="text-slate-500">{t('Total')}</div>
-                <div className="font-semibold text-slate-900">{inBill(bill.total)}</div>
+                <MoneyMain cents={bill.total} currencyId={bill.currencyId} rate={bill.rate} className="font-semibold text-slate-900" />
               </div>
               <div>
                 <div className="text-slate-500">{t('Amount paid')}</div>
@@ -170,7 +174,7 @@ export function BillPaymentForm({
               </div>
               <div>
                 <div className="text-slate-500">{t('Still owed')}</div>
-                <div className="font-semibold text-rose-700">{inBill(remaining)}</div>
+                <MoneyMain cents={remaining} currencyId={bill.currencyId} rate={bill.rate} className="font-semibold text-rose-700" />
               </div>
             </div>
           </div>
@@ -236,10 +240,19 @@ export function OtherTransactionForm({
   const [form, setForm] = useState(blank);
   const initial = useRef(form);
   const { submit, saving, errors, formError, reset } = useSubmit();
+  // The exchange rate, for a currency other than the main one: the payment's own, or the rate of its currency.
+  // The form stays on screen while closed: it starts again each time it opens.
+  const { isMain, rate, setRate } = useRecordRate(
+    form.currencyId,
+    payment ? { currencyId: payment.currencyId, rate: payment.rate } : null,
+    `${open}:${payment?.id ?? 'new'}`,
+  );
+  const [rateTouched, setRateTouched] = useState(false);
 
   useEffect(() => {
     if (!open) return;
     reset();
+    setRateTouched(false);
     const start = payment
       ? {
           direction: payment.direction,
@@ -259,7 +272,7 @@ export function OtherTransactionForm({
   }, [open, payment, initialDirection]);
 
   const set = (patch: Partial<typeof form>) => setForm((f) => ({ ...f, ...patch }));
-  const dirty = JSON.stringify(form) !== JSON.stringify(initial.current);
+  const dirty = rateTouched || JSON.stringify(form) !== JSON.stringify(initial.current);
   const isIn = form.direction === 'in';
 
   const save = async () => {
@@ -268,6 +281,8 @@ export function OtherTransactionForm({
       paymentDate: form.date,
       amount: parseMoney(form.amount) ?? (undefined as unknown as number),
       currencyId: form.currencyId,
+      // An empty or wrong rate box: 0, so the rate box shows "Enter the exchange rate…".
+      rate: isMain ? undefined : rate ?? 0,
       method: form.method,
       category: form.category || null,
       serviceId: form.serviceId,
@@ -361,6 +376,16 @@ export function OtherTransactionForm({
             <Input type="date" value={form.date} onChange={(e) => set({ date: e.target.value })} />
           </Field>
         </div>
+        <RateField
+          currencyId={form.currencyId}
+          rate={rate}
+          onChange={(value) => {
+            setRate(value);
+            setRateTouched(true);
+          }}
+          error={errors.rate}
+          amount={parseMoney(form.amount)}
+        />
         <Field label={t('Category')} error={errors.category} hint={t('Pick from the list or type your own')}>
           <Input list="im-tx-categories" value={form.category} onChange={(e) => set({ category: e.target.value })} invalid={!!errors.category} />
           <Suggestions id="im-tx-categories" values={(isIn ? INCOME_CATEGORIES : EXPENSE_CATEGORIES).map((c) => t(c))} />

@@ -1,5 +1,5 @@
 import { SERVICE_TYPES, type ServiceType } from '@shared/constants';
-import { centsToInput, lineTotal, parseMoney, parseQty, sumByCurrency } from '@shared/money';
+import { centsToInput, convertAmount, lineTotal, parseMoney, parseQty } from '@shared/money';
 import type { ServiceDetail } from '@shared/types';
 import { LayoutGrid, Plus, Trash2, UtensilsCrossed, Wrench } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -12,7 +12,7 @@ import { api } from '@/lib/api';
 import { useCurrencies, useMoney } from '@/lib/currencies';
 import { useFormat, useT } from '@/lib/i18n';
 import { MaterialPicker } from '../materials/MaterialPicker';
-import { Amounts, MoneyCurrencyInput } from '../shared/currency';
+import { MoneyCurrencyInput } from '../shared/currency';
 import { FormError, SimilarNames, useSubmit } from '../shared/forms';
 import { useMaterialOptions } from '../shared/pickers';
 
@@ -60,7 +60,7 @@ export function ServiceForm({
   onSaved?: (id: number) => void;
 }) {
   const money = useMoney();
-  const { defaultId, format } = useCurrencies();
+  const { defaultId, format, rate: currencyRate } = useCurrencies();
   const t = useT();
   const f = useFormat();
   const [form, setForm] = useState<State>(blank());
@@ -123,14 +123,23 @@ export function ServiceForm({
   }, [priced, form.type]);
   const currencyId = form.currencyId ?? materialsCurrency ?? defaultId;
 
-  // The materials' cost of one unit, by currency: amounts in different currencies are never added together.
-  const costs = useMemo(
-    () => sumByCurrency(priced.map((p) => ({ currencyId: p.currencyId, amount: lineTotal(parseQty(p.line.quantity) ?? 0, p.price) }))),
-    [priced],
-  );
-  const sameCost = costs.find((c) => c.currencyId === currencyId)?.amount ?? 0;
-  // Materials bought in another currency cannot be taken from the price (no exchange rates).
-  const otherCosts = costs.filter((c) => c.currencyId !== currencyId);
+  // The materials' cost of one unit in the currency of the price: materials bought in another currency are
+  // converted at today's rates (unknown while a rate is not set).
+  const cost = useMemo(() => {
+    const priceRate = currencyRate(currencyId);
+    let total: number | null = 0;
+    for (const p of priced) {
+      const amount = lineTotal(parseQty(p.line.quantity) ?? 0, p.price);
+      if (p.currencyId === currencyId) {
+        if (total !== null) total += amount;
+        continue;
+      }
+      const rate = currencyRate(p.currencyId);
+      total = total !== null && rate && priceRate ? total + convertAmount(amount, rate, priceRate) : null;
+    }
+    return total;
+  }, [priced, currencyId, currencyRate]);
+  const converted = priced.some((p) => p.currencyId !== currencyId);
   const price = parseMoney(form.defaultPrice) ?? 0;
 
   const save = async () => {
@@ -282,23 +291,16 @@ export function ServiceForm({
               {form.lines.length > 0 && (
                 <div className="rounded-b-2xl border-t border-slate-100 bg-slate-50 px-4 py-3 text-sm text-slate-600">
                   {t("Estimated material cost per {unit} at today's prices:", { unit: form.unit || t('unit') })}{' '}
-                  <Amounts amounts={costs} empty={money(0, currencyId)} className="font-bold text-slate-900" />
-                  {price > 0 && (
+                  <b className="text-slate-900">{cost === null ? '—' : money(cost, currencyId)}</b>
+                  {price > 0 && cost !== null && (
                     <>
                       {' '}
-                      · {t('estimated profit')} <b className="text-emerald-700">{money(price - sameCost, currencyId)}</b>
-                      {otherCosts.length ? (
-                        <>
-                          {' '}
-                          <span title={t('Materials bought in another currency')}>
-                            <Amounts amounts={otherCosts} negative className="font-bold text-rose-700" />
-                          </span>
-                        </>
-                      ) : (
-                        <> ({f.pct((price - sameCost) / price, 0)})</>
-                      )}
+                      · {t('estimated profit')}{' '}
+                      <b className={price - cost < 0 ? 'text-rose-700' : 'text-emerald-700'}>{money(price - cost, currencyId)}</b> (
+                      {f.pct((price - cost) / price, 0)})
                     </>
                   )}
+                  {converted && <div className="mt-0.5 text-xs text-slate-500">{t('Converted at today’s exchange rates.')}</div>}
                 </div>
               )}
             </div>

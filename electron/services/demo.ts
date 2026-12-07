@@ -220,7 +220,7 @@ export function seedDemoData(db: AppDatabase, todayDate: string = today()): void
         };
         metroBill('chicken', Math.round(36 * f()));
         metroBill('milk', Math.round(36 * f()));
-        purchase('salmon', d, Math.round(12 * f()), { service: restaurant, method: 'card' });
+        purchase('salmon', d, Math.round(12 * f()), { service: restaurant, method: 'bank' });
         purchase('tomatoes', d, Math.round(22 * f()), { service: restaurant, method: 'cash' });
         purchase('veg', d, Math.round(30 * f()), { service: restaurant, method: 'cash' });
         if (Math.floor(age / 7) % 2 === 0) {
@@ -233,8 +233,8 @@ export function seedDemoData(db: AppDatabase, todayDate: string = today()): void
         purchase('flour', d, 25, { method: 'bank', paid: age < 20 ? 'half' : 'full', dueDays: 21 });
         purchase('sugar', d, 15, { method: 'bank' });
         purchase('eggs', d, 180, { method: 'cash' });
-        purchase('butter', d, 6, { service: cake, method: 'card' });
-        purchase('cream', d, 8, { service: cake, method: 'card' });
+        purchase('butter', d, 6, { service: cake, method: 'bank' });
+        purchase('cream', d, 8, { service: cake, method: 'bank' });
         // Enough for the catering events and the weekly lunch boxes, so the estimated stock stays positive.
         purchase('cchicken', d, Math.round(42 * f()), { service: catering, method: 'cash' });
         purchase('boxes', d, 400, { method: 'bill', paid: age < 25 ? 'none' : 'full', dueDays: 30 });
@@ -262,7 +262,7 @@ export function seedDemoData(db: AppDatabase, todayDate: string = today()): void
       if (!base) continue;
       const total = money(base * between(0.82, 1.18));
       const cash = Math.round((total * between(0.5, 0.65)) / 100) * 100;
-      const card = total - cash;
+      const bank = total - cash;
       const add = (amount: number, method: PaymentMethod, label: string) => {
         if (amount <= 0) return;
         createSale(db, {
@@ -276,8 +276,8 @@ export function seedDemoData(db: AppDatabase, todayDate: string = today()): void
         });
       };
       add(cash, 'cash', tr('Daily sales (cash)'));
-      add(card, 'card', tr('Daily sales (card)'));
-      if (rand() < 0.25) add(money(between(40, 120)), 'mobile', tr('Take-away orders'));
+      add(bank, 'bank', tr('Daily sales (bank transfer)'));
+      if (rand() < 0.25) add(money(between(40, 120)), 'phone', tr('Take-away orders'));
     }
 
     // ------------------------------------------------------------ normal service sales
@@ -348,7 +348,7 @@ export function seedDemoData(db: AppDatabase, todayDate: string = today()): void
         description: pick(cakeNames),
         quantity: 1,
         unitPrice: price,
-        paymentMethod: pick<PaymentMethod>(['cash', 'card', 'mobile']),
+        paymentMethod: pick<PaymentMethod>(['cash', 'bank', 'phone']),
         amountPaid: price,
         materials: materialsFor(cakeRecipe, 1, d),
         force: true,
@@ -396,7 +396,7 @@ export function seedDemoData(db: AppDatabase, todayDate: string = today()): void
       add(day(5), 'out', between(260, 340), tr('Electricity, water & gas'), { service: restaurant });
       add(day(15), 'out', 2200, tr('Salaries & wages'), { service: restaurant, note: tr('Kitchen & service staff') });
       add(day(28), 'out', 900, tr('Salaries & wages'), { service: catering, contact: chef, note: tr('Chef salary (catering)') });
-      add(day(10), 'out', between(60, 140), tr('Marketing'), { method: 'card', note: tr('Social media ads') });
+      add(day(10), 'out', between(60, 140), tr('Marketing'), { method: 'bank', note: tr('Social media ads') });
     }
     createPayment(db, {
       direction: 'in',

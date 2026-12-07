@@ -1,16 +1,5 @@
 import { PAYMENT_METHODS, type PaymentMethod } from '@shared/constants';
-import {
-  AlertCircle,
-  Banknote,
-  ChevronDown,
-  CreditCard,
-  FileText,
-  Landmark,
-  MoreHorizontal,
-  ScrollText,
-  Smartphone,
-  type LucideIcon,
-} from 'lucide-react';
+import { AlertCircle, Banknote, ChevronDown, FileText, Landmark, Smartphone, type LucideIcon } from 'lucide-react';
 import {
   forwardRef,
   useId,
@@ -290,19 +279,16 @@ export function ChoiceCards<T extends string>({
 
 export const PAYMENT_ICONS: Record<PaymentMethod, LucideIcon> = {
   cash: Banknote,
-  card: CreditCard,
   bank: Landmark,
+  phone: Smartphone,
   bill: FileText,
-  mobile: Smartphone,
-  check: ScrollText,
-  other: MoreHorizontal,
 };
 
-/** Payment method as big buttons with icons. */
+/** Payment method as big buttons with icons: two per row, so the whole name always shows (also translated). */
 export function PaymentMethodPicker({ value, onChange }: { value: PaymentMethod; onChange: (v: PaymentMethod) => void }) {
   const t = useT();
   return (
-    <div className="grid grid-cols-4 gap-2">
+    <div className="grid grid-cols-2 gap-2">
       {PAYMENT_METHODS.map((m) => {
         const Icon = PAYMENT_ICONS[m.value];
         const active = value === m.value;
@@ -310,16 +296,17 @@ export function PaymentMethodPicker({ value, onChange }: { value: PaymentMethod;
           <button
             key={m.value}
             type="button"
+            aria-pressed={active}
             onClick={() => onChange(m.value)}
             className={cn(
-              'flex h-11 items-center gap-2 rounded-xl border px-3 text-left text-sm font-medium transition',
+              'flex min-h-11 items-center gap-2 rounded-xl border px-3 py-1.5 text-left text-sm font-medium leading-tight transition',
               active
                 ? 'border-brand-500 bg-brand-50 text-brand-800 ring-2 ring-brand-500/20'
                 : 'border-slate-200 bg-white text-slate-600 hover:border-slate-300 hover:bg-slate-50',
             )}
           >
-            <Icon size={17} className={active ? 'text-brand-600' : 'text-slate-400'} />
-            <span className="truncate">{t(m.label)}</span>
+            <Icon size={17} className={cn('shrink-0', active ? 'text-brand-600' : 'text-slate-400')} />
+            <span>{t(m.label)}</span>
           </button>
         );
       })}

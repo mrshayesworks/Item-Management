@@ -534,7 +534,7 @@ describe('services and sales', () => {
     createSale(db, { serviceId: catering.id, saleDate: '2025-12-01', buyerId: buyer.id, quantity: 1, unitPrice: cents(50), paymentMethod: 'cash', amountPaid: cents(50) });
     const jan = listSales(db, { from: '2026-01-01', to: '2026-01-31' });
     expect(jan.total).toBe(2);
-    expect(jan.summary).toMatchObject([{ currencyId: defaultCurrencyId(db), count: 2, total: cents(700), paid: cents(500), balance: cents(200) }]);
+    expect(jan.summary).toMatchObject({ count: 2, total: cents(700), paid: cents(500), balance: cents(200) });
     expect(listSales(db, { serviceType: 'restaurant' }).total).toBe(1);
     expect(listSales(db, { search: 'anna' }).total).toBe(2);
     expect(listSales(db, { status: 'unpaid' }).total).toBe(1);
@@ -564,11 +564,11 @@ describe('contacts', () => {
     createPayment(db, { direction: 'out', paymentDate: '2026-01-15', amount: cents(15), method: 'cash', category: 'Transport', contactId: supplier.id });
 
     const anna = listContacts(db, { search: 'anna', role: 'buyer' }).find((c) => c.id === buyer.id)!;
-    expect(anna).toMatchObject({ salesCount: 1, balances: [{ salesTotal: cents(300), received: cents(100), receivable: cents(200) }] });
+    expect(anna).toMatchObject({ salesCount: 1, balance: { salesTotal: cents(300), received: cents(100), receivable: cents(200) } });
     const metro = getContact(db, supplier.id);
     expect(metro).toMatchObject({
       purchasesCount: 1,
-      balances: [{ currencyId: defaultCurrencyId(db), purchasesTotal: cents(50), paid: cents(20), payable: cents(30), otherOut: cents(15) }],
+      balance: { purchasesTotal: cents(50), paid: cents(20), payable: cents(30), otherOut: cents(15) },
     });
     expect(metro.payments).toHaveLength(2);
     expect(listContacts(db, { role: 'seller' }).map((c) => c.name)).toEqual(['Metro Wholesale']);
@@ -635,7 +635,7 @@ describe('restaurant food cost', () => {
     buy('2026-02-10', 10, 6);
     addPrice(db, { materialId: chicken.id, effectiveDate: '2026-02-01', unitCost: cents(6) });
     createStockCount(db, { serviceId: restaurant.id, countDate: '2026-02-28', lines: [{ materialId: chicken.id, quantity: 3.333 }] });
-    const feb = restaurantCost(db, restaurant.id, '2026-02-01', '2026-02-28', defaultCurrencyId(db));
+    const feb = restaurantCost(db, restaurant.id, '2026-02-01', '2026-02-28');
     expect(feb).toMatchObject({ method: 'inventory', purchases: cents(60), opening: { date: '2026-01-31', value: cents(50) } });
     expect(feb.closing?.value).toBe(cents(20));
     expect(feb.cogs).toBe(cents(90));
@@ -647,7 +647,7 @@ describe('transactions and analysis', () => {
     const { supplier, buyer, restaurant, catering, chicken, rice } = setupBasics();
     createPurchase(db, { materialId: chicken.id, supplierId: supplier.id, serviceId: restaurant.id, orderDate: '2026-03-02', quantity: 10, unitCost: cents(6), paymentMethod: 'bill', amountPaid: 0, dueDate: '2026-03-20' });
     createPurchase(db, { materialId: rice.id, supplierId: supplier.id, orderDate: '2026-03-03', quantity: 10, unitCost: cents(2), paymentMethod: 'cash', amountPaid: cents(20) });
-    createSale(db, { serviceId: restaurant.id, saleDate: '2026-03-04', quantity: 1, unitPrice: cents(300), paymentMethod: 'card', amountPaid: cents(300) });
+    createSale(db, { serviceId: restaurant.id, saleDate: '2026-03-04', quantity: 1, unitPrice: cents(300), paymentMethod: 'phone', amountPaid: cents(300) });
     createSale(db, {
       serviceId: catering.id,
       saleDate: '2026-03-05',
@@ -676,14 +676,14 @@ describe('transactions and analysis', () => {
     expect(cash.receivable).toBe(cents(150));
     expect(cash.payable).toBe(cents(60));
     expect(cash.series.reduce((a, s) => a + s.moneyIn, 0)).toBe(cents(410));
-    expect(cash.byMethod.find((m) => m.method === 'card')?.moneyIn).toBe(cents(300));
+    expect(cash.byMethod.find((m) => m.method === 'phone')?.moneyIn).toBe(cents(300));
 
     const bills = openBills(db);
     expect(bills.receivables.map((b) => b.balance)).toEqual([cents(150)]);
     expect(bills.payables.map((b) => b.balance)).toEqual([cents(60)]);
 
     const ledger = listLedger(db, { ...period, direction: 'out' });
-    expect(ledger.totals.map((t) => t.moneyOut)).toEqual([cents(100)]);
+    expect(ledger.totals.moneyOut).toBe(cents(100));
     expect(listLedger(db, { kind: 'other' }).total).toBe(3);
 
     const a = analysisOverview(db, period);
@@ -726,8 +726,7 @@ describe('sample data', () => {
     expect(Number(db.value('SELECT COUNT(*) FROM stock_counts'))).toBeGreaterThanOrEqual(2);
     const summary = dashboardSummary(db);
     expect(summary.counts.services).toBe(4);
-    expect(summary.money).toHaveLength(1);
-    expect(summary.money[0].series).toHaveLength(30);
+    expect(summary.money.series).toHaveLength(30);
     const restaurant = summary.restaurants[0];
     const r = restaurantAnalysis(db, { serviceId: restaurant.id, from: '2026-10-01', to: '2026-10-31', groupBy: 'week' });
     expect(r.costMethod).toBe('inventory');

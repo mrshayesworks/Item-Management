@@ -1,7 +1,6 @@
 import { SERVICE_TYPES, type ServiceType } from '../../shared/constants';
 import { endOfMonth, startOfMonth } from '../../shared/dates';
 import type {
-  CurrencyAmount,
   Service,
   ServiceDetail,
   ServiceInput,
@@ -12,7 +11,7 @@ import type {
 } from '../../shared/types';
 import type { AppDatabase } from '../db/database';
 import { AppError, Validator, Where, msg, normalizeKey, nowIso, requireRow, toBool, today, tr } from './common';
-import { sortAmounts, validCurrency } from './currencies';
+import { inMain, validCurrency } from './currencies';
 
 const TYPE_VALUES = SERVICE_TYPES.map((t) => t.value);
 
@@ -30,28 +29,22 @@ function mapService<T extends { isActive: unknown }>(row: T): Omit<T, 'isActive'
   return Object.assign({}, row, { isActive: toBool(row.isActive) });
 }
 
-/** What each service sold in total and this month, by currency. */
-function revenue(db: AppDatabase, serviceId?: number): Map<number, { total: CurrencyAmount[]; month: CurrencyAmount[] }> {
+/** What each service sold in total and this month, in the main currency (each sale at its rate). */
+function revenue(db: AppDatabase, serviceId?: number): Map<number, { total: number; month: number }> {
   const t = today();
-  const rows = db.all<{ serviceId: number; currencyId: number; total: number; month: number }>(
-    `SELECT service_id AS serviceId, currency_id AS currencyId, SUM(total) AS total,
-       SUM(CASE WHEN sale_date >= ? AND sale_date <= ? THEN total ELSE 0 END) AS month
-     FROM sales ${serviceId ? 'WHERE service_id = ?' : ''} GROUP BY service_id, currency_id`,
+  const amount = inMain('total', 'rate');
+  const rows = db.all<{ serviceId: number; total: number; month: number }>(
+    `SELECT service_id AS serviceId, COALESCE(SUM(${amount}), 0) AS total,
+       COALESCE(SUM(CASE WHEN sale_date >= ? AND sale_date <= ? THEN ${amount} ELSE 0 END), 0) AS month
+     FROM sales ${serviceId ? 'WHERE service_id = ?' : ''} GROUP BY service_id`,
     serviceId ? [startOfMonth(t), endOfMonth(t), serviceId] : [startOfMonth(t), endOfMonth(t)],
   );
-  const out = new Map<number, { total: CurrencyAmount[]; month: CurrencyAmount[] }>();
-  for (const r of sortAmounts(db, rows)) {
-    let entry = out.get(r.serviceId);
-    if (!entry) out.set(r.serviceId, (entry = { total: [], month: [] }));
-    if (r.total) entry.total.push({ currencyId: r.currencyId, amount: r.total });
-    if (r.month) entry.month.push({ currencyId: r.currencyId, amount: r.month });
-  }
-  return out;
+  return new Map(rows.map((r) => [r.serviceId, { total: r.total, month: r.month }]));
 }
 
-function mapListItem(row: ServiceRow, totals: Map<number, { total: CurrencyAmount[]; month: CurrencyAmount[] }>): ServiceListItem {
+function mapListItem(row: ServiceRow, totals: Map<number, { total: number; month: number }>): ServiceListItem {
   const r = totals.get(row.id);
-  return { ...mapService(row), revenueTotal: r?.total ?? [], monthRevenue: r?.month ?? [] };
+  return { ...mapService(row), revenueTotal: r?.total ?? 0, monthRevenue: r?.month ?? 0 };
 }
 
 export function listServices(db: AppDatabase, q: ServiceQuery = {}): ServiceListItem[] {

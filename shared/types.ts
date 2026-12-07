@@ -35,23 +35,22 @@ export interface Settings {
 
 // ---------------------------------------------------------------- currencies
 /**
- * Every amount is kept in its own currency (the one of the order, service, sale or payment). There are no
- * exchange rates: amounts in different currencies are never added together, so totals are lists by currency.
+ * Every order, service, sale and payment keeps the currency it was made in. One currency is the main (default)
+ * currency: totals, the home page, transactions and analysis are in it. Every other currency has an exchange rate
+ * (the value of 1 unit in the main currency), and every order, sale and payment keeps the rate it was made at,
+ * so changing a rate later only changes new records.
  */
-export interface CurrencyAmount {
-  currencyId: number;
-  amount: number;
-}
-
 export interface Currency {
   id: number;
   code: string;
   symbol: string;
   position: 'before' | 'after';
   decimals: number;
+  /** The value of 1 unit in the main currency: 1 for the main currency; null: not set yet (older data). */
+  rate: number | null;
   /** Offered in new records. */
   isActive: boolean;
-  /** Chosen first in new orders, services and payments. */
+  /** The main currency: chosen first in new records, and the currency of totals and reports. */
   isDefault: boolean;
   /** Records that use it (orders, prices, services, sales, payments, stock counts). */
   useCount: number;
@@ -62,9 +61,17 @@ export interface CurrencyInput {
   symbol?: string | null;
   position?: 'before' | 'after';
   decimals?: number;
+  /** The value of 1 unit in the main currency (required, except for the main currency). */
+  rate?: number | null;
   isActive?: boolean;
-  /** Make it the currency chosen first in new records. */
+  /** Make it the main currency (the rates of the others are converted). */
   isDefault?: boolean;
+}
+
+/** The rates of currencies that have none yet (data from a version without exchange rates). */
+export interface CurrencyRateInput {
+  currencyId: number;
+  rate: number;
 }
 
 /** Login state of the window. */
@@ -137,9 +144,8 @@ export interface Contact {
   updatedAt: string;
 }
 
-/** What was sold to / bought from a contact, in one currency. */
+/** What was sold to / bought from a contact, in the main currency (each record at its own rate). */
 export interface ContactBalance {
-  currencyId: number;
   salesTotal: number;
   received: number;
   receivable: number;
@@ -154,8 +160,7 @@ export interface ContactStats {
   salesCount: number;
   purchasesCount: number;
   lastActivity: string | null;
-  /** The amounts, by currency (only the currencies used with this contact). */
-  balances: ContactBalance[];
+  balance: ContactBalance;
 }
 
 export type ContactListItem = Contact & ContactStats;
@@ -196,8 +201,10 @@ export interface FirstPurchaseInput {
   orderDate: string;
   quantity: number;
   unitCost: number;
-  /** The currency of the order (default: the default currency). */
+  /** The currency of the order (default: the currency the material was last bought in, else the main currency). */
   currencyId?: number | null;
+  /** The exchange rate of the order (default: the rate of its currency). */
+  rate?: number | null;
   paymentMethod: PaymentMethod;
   amountPaid: number;
   dueDate?: string | null;
@@ -236,8 +243,9 @@ export interface MaterialListItem extends Material {
   usedQty: number;
   stockQty: number;
   lastCountDate: string | null;
-  purchasesTotal: CurrencyAmount[];
-  unpaidTotal: CurrencyAmount[];
+  /** In the main currency (each order at its own rate). */
+  purchasesTotal: number;
+  unpaidTotal: number;
   ordersCount: number;
   lastOrderDate: string | null;
 }
@@ -284,6 +292,8 @@ export interface MaterialUsage {
   unitCost: number;
   totalCost: number;
   currencyId: number;
+  /** The exchange rate it was made at: the value of 1 unit of its currency in the main currency (null: not set yet). */
+  rate: number | null;
 }
 
 export interface MaterialDetail extends MaterialListItem {
@@ -316,6 +326,8 @@ export interface PurchaseInput {
   unitCost: number;
   /** The currency of the order: price, total and payments (default: the default currency). */
   currencyId?: number | null;
+  /** The exchange rate of the order (default: the rate of its currency). */
+  rate?: number | null;
   paymentMethod: PaymentMethod;
   /** Only used when creating: the amount paid at the time of the order. */
   amountPaid?: number;
@@ -345,6 +357,8 @@ export interface PurchaseListItem {
   balance: number;
   /** The currency of unitCost, total, paid and balance. */
   currencyId: number;
+  /** The exchange rate it was made at: the value of 1 unit of its currency in the main currency (null: not set yet). */
+  rate: number | null;
   status: PaymentStatus;
   overdue: boolean;
   paymentMethod: PaymentMethod;
@@ -364,9 +378,8 @@ export interface PurchaseQuery extends PageQuery {
   serviceId?: number;
 }
 
-/** Totals of a list, in one currency. */
+/** Totals of a list, in the main currency (each record at its own rate). */
 export interface MoneySummary {
-  currencyId: number;
   count: number;
   total: number;
   paid: number;
@@ -374,8 +387,7 @@ export interface MoneySummary {
 }
 
 export interface PurchaseList extends Paged<PurchaseListItem> {
-  /** By currency. */
-  summary: MoneySummary[];
+  summary: MoneySummary;
 }
 
 export interface PurchaseDetail extends PurchaseListItem {
@@ -418,8 +430,9 @@ export interface Service {
 
 export interface ServiceListItem extends Service {
   salesCount: number;
-  revenueTotal: CurrencyAmount[];
-  monthRevenue: CurrencyAmount[];
+  /** In the main currency (each sale at its own rate). */
+  revenueTotal: number;
+  monthRevenue: number;
   lastSaleDate: string | null;
   materialsCount: number;
 }
@@ -481,6 +494,7 @@ export interface RestockInput {
   /** New order only (the date defaults to the sale date). */
   unitCost?: number;
   currencyId?: number | null;
+  rate?: number | null;
   orderDate?: string;
   paymentMethod?: PaymentMethod;
   amountPaid?: number;
@@ -507,6 +521,8 @@ export interface SaleInput {
   restock?: RestockInput[];
   /** The currency of the sale: price, discount, total and payments (default: the currency of the service). */
   currencyId?: number | null;
+  /** The exchange rate of the sale (default: the rate of its currency). */
+  rate?: number | null;
   force?: boolean;
 }
 
@@ -528,16 +544,16 @@ export interface SaleListItem {
   unitPrice: number;
   discount: number;
   total: number;
-  /** The cost of the materials bought in the currency of the sale. */
+  /** The cost of the materials, in the currency of the sale (materials bought in another currency are converted). */
   materialCost: number;
-  /** The cost of materials bought in other currencies (they cannot be taken from the price: no exchange rates). */
-  otherCosts: CurrencyAmount[];
   /** total − materialCost (normal services; restaurant costs are analysed per period). */
   profit: number;
   paid: number;
   balance: number;
   /** The currency of unitPrice, discount, total, materialCost, profit, paid and balance. */
   currencyId: number;
+  /** The exchange rate it was made at: the value of 1 unit of its currency in the main currency (null: not set yet). */
+  rate: number | null;
   status: PaymentStatus;
   overdue: boolean;
   paymentMethod: PaymentMethod;
@@ -558,15 +574,14 @@ export interface SaleQuery extends PageQuery {
   status?: StatusFilter;
 }
 
-/** Totals of a list of sales in one currency: sales made in it, and the materials bought in it. */
+/** Totals of a list of sales, in the main currency. */
 export interface SaleSummary extends MoneySummary {
   materialCost: number;
   profit: number;
 }
 
 export interface SaleList extends Paged<SaleListItem> {
-  /** By currency. */
-  summary: SaleSummary[];
+  summary: SaleSummary;
 }
 
 export interface SaleMaterialLine {
@@ -577,7 +592,10 @@ export interface SaleMaterialLine {
   quantity: number;
   unitCost: number;
   totalCost: number;
+  /** The currency the material was bought in. */
   currencyId: number;
+  /** The exchange rate it was made at: the value of 1 unit of its currency in the main currency (null: not set yet). */
+  rate: number | null;
 }
 
 export interface SaleDetail extends SaleListItem {
@@ -608,6 +626,8 @@ export interface Payment {
   createdAt: string;
   /** The currency of the amount (the one of its sale or order). */
   currencyId: number;
+  /** The exchange rate: the one of its sale or order, or its own for other income / expenses. */
+  rate: number | null;
 }
 
 export interface PaymentInput {
@@ -618,6 +638,8 @@ export interface PaymentInput {
   amount: number;
   /** Other income / expense only (a payment of a sale or an order is in its currency). Default: the default currency. */
   currencyId?: number | null;
+  /** Other income / expense only (a payment of a sale or an order has its rate). Default: the rate of the currency. */
+  rate?: number | null;
   method: PaymentMethod;
   saleId?: number | null;
   purchaseId?: number | null;
@@ -647,6 +669,7 @@ export interface LedgerItem {
   description: string;
   createdAt: string;
   currencyId: number;
+  rate: number | null;
 }
 
 export interface LedgerQuery extends PageQuery {
@@ -660,8 +683,8 @@ export interface LedgerQuery extends PageQuery {
   contactId?: number;
 }
 
+/** In the main currency (each payment at its own rate). */
 export interface LedgerTotals {
-  currencyId: number;
   count: number;
   moneyIn: number;
   moneyOut: number;
@@ -669,25 +692,17 @@ export interface LedgerTotals {
 }
 
 export interface LedgerList extends Paged<LedgerItem> {
-  /** By currency. */
-  totals: LedgerTotals[];
+  totals: LedgerTotals;
 }
 
+/** Reports are in the main currency: every amount is converted at the rate of its record. */
 export interface PeriodQuery {
   from: string;
   to: string;
   groupBy: GroupBy;
-  /** Reports show one currency at a time (default: the default currency). */
-  currencyId?: number | null;
 }
 
-/** A report in one currency, and the currencies that have records in the period (to switch to). */
-export interface CurrencyReport {
-  currencyId: number;
-  currencies: number[];
-}
-
-export interface CashflowSummary extends CurrencyReport {
+export interface CashflowSummary {
   totals: {
     moneyIn: number;
     moneyOut: number;
@@ -723,6 +738,7 @@ export interface OpenBill {
   paid: number;
   balance: number;
   currencyId: number;
+  rate: number | null;
 }
 
 export interface OpenBills {
@@ -753,7 +769,7 @@ export interface ServiceAnalysisRow {
   outstanding: number;
 }
 
-export interface AnalysisOverview extends CurrencyReport {
+export interface AnalysisOverview {
   period: { from: string; to: string; groupBy: GroupBy; days: number };
   totals: {
     revenue: number;
@@ -775,7 +791,7 @@ export interface AnalysisOverview extends CurrencyReport {
   topMaterials: { materialId: number; materialName: string; unit: string; quantity: number; amount: number; share: number }[];
 }
 
-export interface RestaurantAnalysis extends CurrencyReport {
+export interface RestaurantAnalysis {
   service: { id: number; name: string };
   period: { from: string; to: string; groupBy: GroupBy; days: number };
   sales: number;
@@ -808,8 +824,8 @@ export interface StockCountSummary {
   serviceId: number;
   serviceName: string;
   countDate: string;
-  /** The value of the stock, by currency (each material at its price, in the currency it was bought in). */
-  values: CurrencyAmount[];
+  /** The value of the stock in the main currency (each material at its price and the rate of the count). */
+  value: number;
   lineCount: number;
   notes: string | null;
   createdAt: string;
@@ -822,7 +838,9 @@ export interface StockCountLine {
   quantity: number;
   unitCost: number;
   value: number;
+  /** The currency the material was bought in, and its rate on the day of the count. */
   currencyId: number;
+  rate: number | null;
 }
 
 export interface StockCountDetail extends StockCountSummary {
@@ -849,9 +867,8 @@ export interface StockCountInput {
 }
 
 // ---------------------------------------------------------------- dashboard
-/** The figures of the home page in one currency. */
+/** The figures of the home page, in the main currency. */
 export interface DashboardMoney {
-  currencyId: number;
   month: {
     revenue: number;
     materialCost: number;
@@ -870,8 +887,7 @@ export interface DashboardMoney {
 export interface DashboardSummary {
   today: string;
   month: { from: string; to: string };
-  /** By currency: the default currency first, then the others that have records. */
-  money: DashboardMoney[];
+  money: DashboardMoney;
   overdueCount: number;
   recentSales: SaleListItem[];
   recentPurchases: PurchaseListItem[];

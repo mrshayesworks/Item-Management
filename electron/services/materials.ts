@@ -1,6 +1,5 @@
 import { roundQty } from '../../shared/money';
 import type {
-  CurrencyAmount,
   Material,
   MaterialCreateInput,
   MaterialDetail,
@@ -15,7 +14,7 @@ import type {
 } from '../../shared/types';
 import type { AppDatabase } from '../db/database';
 import { AppError, Validator, Where, msg, normalizeKey, nowIso, requireRow, tr } from './common';
-import { sortAmounts, validCurrency } from './currencies';
+import { inMain, validCurrency } from './currencies';
 import { LAST_COUNT_JOIN, STOCK_QTY } from './inventory';
 import { insertPurchase, listPurchases, materialCurrency, validatePurchaseFields } from './purchases';
 
@@ -48,26 +47,20 @@ ${LAST_COUNT_JOIN}`;
 
 type MaterialRow = Omit<MaterialListItem, 'purchasesTotal' | 'unpaidTotal'>;
 
-/** What was spent on orders of each material, and what is still unpaid, by currency. */
-function orderTotals(db: AppDatabase, materialId?: number): Map<number, { total: CurrencyAmount[]; unpaid: CurrencyAmount[] }> {
-  const rows = db.all<{ materialId: number; currencyId: number; total: number; unpaid: number }>(
-    `SELECT material_id AS materialId, currency_id AS currencyId, SUM(total) AS total, SUM(MAX(total - paid, 0)) AS unpaid
-     FROM purchases_v ${materialId ? 'WHERE material_id = ?' : ''} GROUP BY material_id, currency_id`,
+/** What was spent on orders of each material, and what is still unpaid, in the main currency (each order at its rate). */
+function orderTotals(db: AppDatabase, materialId?: number): Map<number, { total: number; unpaid: number }> {
+  const rows = db.all<{ materialId: number; total: number; unpaid: number }>(
+    `SELECT material_id AS materialId, COALESCE(SUM(${inMain('total', 'rate')}), 0) AS total,
+       COALESCE(SUM(${inMain('MAX(total - paid, 0)', 'rate')}), 0) AS unpaid
+     FROM purchases_v ${materialId ? 'WHERE material_id = ?' : ''} GROUP BY material_id`,
     materialId ? [materialId] : [],
   );
-  const out = new Map<number, { total: CurrencyAmount[]; unpaid: CurrencyAmount[] }>();
-  for (const r of sortAmounts(db, rows)) {
-    let entry = out.get(r.materialId);
-    if (!entry) out.set(r.materialId, (entry = { total: [], unpaid: [] }));
-    if (r.total) entry.total.push({ currencyId: r.currencyId, amount: r.total });
-    if (r.unpaid) entry.unpaid.push({ currencyId: r.currencyId, amount: r.unpaid });
-  }
-  return out;
+  return new Map(rows.map((r) => [r.materialId, { total: r.total, unpaid: r.unpaid }]));
 }
 
-function mapMaterial(row: MaterialRow, totals: Map<number, { total: CurrencyAmount[]; unpaid: CurrencyAmount[] }>): MaterialListItem {
+function mapMaterial(row: MaterialRow, totals: Map<number, { total: number; unpaid: number }>): MaterialListItem {
   const t = totals.get(row.id);
-  return { ...row, stockQty: roundQty(row.stockQty), purchasesTotal: t?.total ?? [], unpaidTotal: t?.unpaid ?? [] };
+  return { ...row, stockQty: roundQty(row.stockQty), purchasesTotal: t?.total ?? 0, unpaidTotal: t?.unpaid ?? 0 };
 }
 
 export function listMaterials(db: AppDatabase, q: MaterialQuery = {}): MaterialListItem[] {
@@ -124,7 +117,7 @@ export function getMaterial(db: AppDatabase, id: number): MaterialDetail {
   );
   const usage = db.all<MaterialUsage>(
     `SELECT sm.sale_id AS saleId, s.sale_date AS saleDate, sv.name AS serviceName, s.description, b.name AS buyerName,
-       sm.quantity, sm.unit_cost AS unitCost, sm.total_cost AS totalCost, sm.currency_id AS currencyId
+       sm.quantity, sm.unit_cost AS unitCost, sm.total_cost AS totalCost, sm.currency_id AS currencyId, sm.rate
      FROM sale_materials sm
      JOIN sales s ON s.id = sm.sale_id
      JOIN services sv ON sv.id = s.service_id

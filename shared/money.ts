@@ -24,17 +24,45 @@ export function currencyFormat(c: CurrencyLike): MoneyFormat {
   return { currencySymbol: c.symbol, currencyPosition: c.position, currencyDecimals: c.decimals === 0 ? 0 : 2 };
 }
 
+// ---------------------------------------------------------------- exchange rates
+// A rate is the value of 1 unit of a currency in the main (default) currency: 1 for the main currency itself,
+// e.g. 0.0108 for rubles when the main currency is the dollar. Every order, sale and payment keeps its rate.
+
+/** An amount in the main currency (`cents` × `rate`), or null when the rate is not known yet. */
+export function toMain(cents: number, rate: number | null | undefined): number | null {
+  return rate ? Math.round(cents * rate) : null;
+}
+
+/** An amount converted from one currency to another, with the rates of both. */
+export function convertAmount(cents: number, fromRate: number, toRate: number): number {
+  return fromRate === toRate ? cents : Math.round((cents * fromRate) / toRate);
+}
+
+/** A rate for reading, e.g. "0.0108108" or "1,380" (6 significant digits). */
+export function formatRate(rate: number | null | undefined, locale = 'en-US'): string {
+  if (!rate || !Number.isFinite(rate)) return '—';
+  return numberFormat(locale, { maximumSignificantDigits: 6 }).format(rate);
+}
+
+/** A rate for an editable text box (no thousands separators), e.g. "0.0108108". */
+export function rateToInput(rate: number | null | undefined): string {
+  if (!rate || !Number.isFinite(rate)) return '';
+  const text = String(Number(rate.toPrecision(6)));
+  return text.includes('e') ? rate.toFixed(10).replace(/0+$/, '').replace(/\.$/, '') : text;
+}
+
 /**
- * Adds amounts currency by currency (amounts in different currencies are never added together).
- * Keeps the order in which the currencies first appear; amounts of 0 are dropped unless keepZero.
+ * Parses a typed rate: "92.5", "92,5" (a comma is the decimal point, as for quantities), "1,380.5".
+ * Returns null when it is not a number above 0.
  */
-export function sumByCurrency(
-  items: { currencyId: number; amount: number }[],
-  keepZero = false,
-): { currencyId: number; amount: number }[] {
-  const totals = new Map<number, number>();
-  for (const item of items) totals.set(item.currencyId, (totals.get(item.currencyId) ?? 0) + item.amount);
-  return Array.from(totals, ([currencyId, amount]) => ({ currencyId, amount })).filter((a) => keepZero || a.amount !== 0);
+export function parseRate(text: string | number | null | undefined): number | null {
+  if (text === null || text === undefined) return null;
+  if (typeof text === 'number') return Number.isFinite(text) && text > 0 && text < 1e9 ? text : null;
+  let s = text.trim().replace(/\s/g, '');
+  s = s.includes('.') ? s.replace(/,/g, '') : s.replace(',', '.');
+  if (!/^(\d+(\.\d*)?|\.\d+)$/.test(s)) return null;
+  const value = Number(s);
+  return Number.isFinite(value) && value > 0 && value < 1e9 ? value : null;
 }
 
 /** quantity × unit price (in cents) rounded to whole cents. */

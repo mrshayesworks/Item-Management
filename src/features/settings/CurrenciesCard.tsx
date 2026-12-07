@@ -1,7 +1,7 @@
 import { COMMON_CURRENCIES } from '@shared/constants';
-import { formatMoney } from '@shared/money';
+import { formatMoney, formatRate } from '@shared/money';
 import type { Currency } from '@shared/types';
-import { Coins, Pencil, Plus, Star, Trash2 } from 'lucide-react';
+import { AlertTriangle, Coins, Pencil, Plus, Star, Trash2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Button, IconButton } from '@/components/ui/Button';
 import { Badge, Card } from '@/components/ui/Display';
@@ -13,19 +13,22 @@ import { cn } from '@/lib/cn';
 import { useCurrencies } from '@/lib/currencies';
 import { useI18n } from '@/lib/i18n';
 import { FormError, useSubmit } from '../shared/forms';
+import { RateInput } from '../shared/rate';
 
 interface FormState {
   code: string;
   symbol: string;
   position: 'before' | 'after';
   decimals: number;
+  /** The value of 1 unit in the main currency. */
+  rate: number | null;
   isActive: boolean;
   isDefault: boolean;
 }
 
-const EMPTY_FORM: FormState = { code: '', symbol: '', position: 'before', decimals: 2, isActive: true, isDefault: false };
+const EMPTY_FORM: FormState = { code: '', symbol: '', position: 'before', decimals: 2, rate: null, isActive: true, isDefault: false };
 
-/** Add or change a currency (orders, services, sales and payments can be in it). */
+/** Add or change a currency (orders, services, sales and payments can be in it), with its exchange rate. */
 export function CurrencyDialog({
   open,
   onClose,
@@ -52,6 +55,7 @@ export function CurrencyDialog({
             symbol: currency.symbol,
             position: currency.position,
             decimals: currency.decimals,
+            rate: currency.isDefault ? 1 : currency.rate,
             isActive: currency.isActive,
             isDefault: currency.isDefault,
           }
@@ -66,12 +70,16 @@ export function CurrencyDialog({
   // Common currencies that are not in the list yet, to fill the form in one click.
   const suggestions = currency ? [] : COMMON_CURRENCIES.filter((c) => !list.some((x) => x.code.toUpperCase() === c.code));
 
+  const isMain = !!currency?.isDefault;
+  const code = form.code.trim().toUpperCase();
+
   const save = async () => {
     const input = {
-      code: form.code.trim().toUpperCase(),
+      code,
       symbol: form.symbol.trim() || null,
       position: form.position,
       decimals: form.decimals,
+      rate: isMain ? undefined : form.rate,
       isActive: form.isActive || form.isDefault,
       isDefault: form.isDefault,
     };
@@ -91,7 +99,7 @@ export function CurrencyDialog({
       onClose={onClose}
       icon={Coins}
       title={currency ? t('Edit currency') : t('Add a currency')}
-      description={t('Orders, services, sales and payments can be in this currency. Each amount keeps its currency: there is no exchange rate.')}
+      description={t('Orders, services, sales and payments can be in this currency. Totals are converted into the main currency with the exchange rate.')}
       footer={
         <>
           <FormError message={formError} />
@@ -164,12 +172,34 @@ export function CurrencyDialog({
         <div className="rounded-xl bg-slate-50 px-4 py-3 text-sm text-slate-600">
           {t('Example')}: <b className="text-slate-900">{formatMoney(123450, format, locale)}</b>
         </div>
-        <Switch
-          checked={form.isDefault}
-          onChange={(isDefault) => set({ isDefault, isActive: isDefault || form.isActive })}
-          label={t('Default currency')}
-          description={t('Chosen first in new material orders, services and payments.')}
-        />
+        {isMain ? (
+          <p className="rounded-xl bg-brand-50 px-4 py-3 text-sm text-brand-800">
+            {t('This is the main currency: totals and analysis are in it, and the rates of the other currencies are its value.')}
+          </p>
+        ) : (
+          <Field
+            label={t('Exchange rate')}
+            required
+            error={errors.rate}
+            hint={
+              currency
+                ? t('Used for new records. Records made before keep the rate they were made at.')
+                : t('Fill in one of the two boxes; the other is calculated.')
+            }
+          >
+            <RateInput code={code || '?'} value={form.rate} onChange={(rate) => set({ rate })} invalid={!!errors.rate} />
+          </Field>
+        )}
+        {!isMain && (
+          <Switch
+            checked={form.isDefault}
+            onChange={(isDefault) => set({ isDefault, isActive: isDefault || form.isActive })}
+            label={t('Make it the main currency')}
+            description={t('Totals and analysis will be in {code}. The rates of the other currencies are converted.', {
+              code: code || '?',
+            })}
+          />
+        )}
         {currency && !form.isDefault && (
           <Switch
             checked={form.isActive}
@@ -189,7 +219,7 @@ export function CurrenciesCard() {
   const { t, locale } = useI18n();
   const toast = useToast();
   const confirm = useConfirm();
-  const { list, format } = useCurrencies();
+  const { list, format, main } = useCurrencies();
   const [editing, setEditing] = useState<Currency | null | undefined>(undefined);
 
   const remove = async (c: Currency) => {
@@ -204,12 +234,24 @@ export function CurrenciesCard() {
   };
 
   const makeDefault = async (c: Currency) => {
+    if (!c.rate) {
+      setEditing(c);
+      return;
+    }
+    const ok = await confirm({
+      title: t('Make {code} the main currency?', { code: c.code }),
+      message: t('Totals, the home page, transactions and analysis will be shown in {code}. The rates of the other currencies are converted: 1 {main} = {rate} {code}.', {
+        code: c.code,
+        main: main?.code ?? '',
+        rate: formatRate(1 / c.rate, locale),
+      }),
+      confirmText: t('Make main currency'),
+      tone: 'primary',
+    });
+    if (!ok) return;
     try {
-      await api('currencies.update', {
-        id: c.id,
-        input: { code: c.code, symbol: c.symbol, position: c.position, decimals: c.decimals, isActive: true, isDefault: true },
-      });
-      toast.success(t('{code} is now the default currency', { code: c.code }));
+      await api('currencies.makeDefault', c.id);
+      toast.success(t('{code} is now the main currency', { code: c.code }));
     } catch (err) {
       toast.error(t('Could not save'), errorMessage(err));
     }
@@ -226,7 +268,7 @@ export function CurrenciesCard() {
       }
     >
       <p className="mb-3 text-sm text-slate-600">
-        {t('Every material order, service, sale and payment keeps the currency it was made in. Totals and analysis are shown for each currency separately: amounts in different currencies are never added together.')}
+        {t('Every material order, service, sale and payment keeps the currency it was made in, with its exchange rate. Totals, the home page, transactions and analysis are in the main currency.')}
       </p>
       <ul className="divide-y divide-slate-100 rounded-xl border border-slate-200">
         {list.map((c) => (
@@ -239,19 +281,25 @@ export function CurrenciesCard() {
                 {c.code}
                 {c.isDefault && (
                   <Badge tone="brand" icon={Star}>
-                    {t('Default')}
+                    {t('Main currency')}
                   </Badge>
                 )}
                 {!c.isActive && <Badge>{t('Hidden')}</Badge>}
+                {!c.isDefault && !c.rate && (
+                  <Badge tone="amber" icon={AlertTriangle}>
+                    {t('Rate not set')}
+                  </Badge>
+                )}
               </div>
               <div className="text-xs text-slate-500">
                 {formatMoney(123450, format(c.id), locale)}
+                {!c.isDefault && c.rate ? ` · 1 ${c.code} = ${formatRate(c.rate, locale)} ${main?.code ?? ''}` : ''}
                 {c.useCount > 0 ? ` · ${t('Used in {count} records', { count: c.useCount })}` : ''}
               </div>
             </div>
             {!c.isDefault && (
               <Button size="sm" variant="ghost" onClick={() => void makeDefault(c)}>
-                {t('Make default')}
+                {t('Make main')}
               </Button>
             )}
             <IconButton icon={Pencil} label={t('Edit currency')} onClick={() => setEditing(c)} />

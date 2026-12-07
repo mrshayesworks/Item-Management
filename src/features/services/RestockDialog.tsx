@@ -12,7 +12,7 @@ import { cn } from '@/lib/cn';
 import { useCurrencies, useMoney } from '@/lib/currencies';
 import { useQuery } from '@/lib/hooks';
 import { useFormat, useT } from '@/lib/i18n';
-import { MoneyCurrencyInput } from '../shared/currency';
+import { MoneyCurrencyInput, RateField } from '../shared/currency';
 import { FormError, PaymentFields, amountPaidNow, type PaymentState } from '../shared/forms';
 import { ContactPicker } from '../shared/pickers';
 
@@ -39,6 +39,8 @@ interface Choice {
   unitCost: string;
   /** The currency of a new order: price, total and payment. */
   currencyId: number;
+  /** Its exchange rate (the value of 1 unit in the main currency): the currency's rate unless typed. */
+  rate: number | null;
   orderDate: string;
   pay: PaymentState;
 }
@@ -94,7 +96,7 @@ export function RestockDialog({
   const t = useT();
   const f = useFormat();
   const money = useMoney();
-  const { defaultId } = useCurrencies();
+  const { defaultId, rate: currencyRate } = useCurrencies();
   const idsKey = lines.map((l) => l.materialId).join(',');
   // The last order of each material (the one the missing quantity can be added to).
   const { data: lastOrders } = useQuery<Record<number, PurchaseListItem | null>>(
@@ -119,18 +121,21 @@ export function RestockDialog({
     for (const l of lines) {
       const last = lastOrders[l.materialId];
       const price = last ? last.unitCost : l.currentPrice;
+      const currencyId = last?.currencyId ?? l.currencyId ?? defaultId;
       next[l.materialId] = {
         mode: last ? 'add' : 'new',
         supplierId: last?.supplierId ?? l.defaultSupplierId,
         quantity: String(l.missing),
         unitCost: price !== null ? centsToInput(price, 2) : '',
-        // A new order is in the currency the material was last bought in.
-        currencyId: last?.currencyId ?? l.currencyId ?? defaultId,
+        // A new order is in the currency the material was last bought in, at the currency's rate today.
+        currencyId,
+        rate: currencyRate(currencyId),
         orderDate: saleDate,
         pay: { method: 'cash', mode: 'later', part: '', dueDate: '' },
       };
     }
     setChoices(next);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, lastOrders, lines, choices, saleDate, defaultId]);
 
   const update = (materialId: number, patch: Partial<Choice>) =>
@@ -153,6 +158,7 @@ export function RestockDialog({
           quantity: qty ?? (undefined as unknown as number),
           unitCost: cost ?? undefined,
           currencyId: c.currencyId,
+          rate: c.currencyId === defaultId ? undefined : c.rate ?? 0,
           supplierId: c.supplierId,
           orderDate: c.orderDate,
           paymentMethod: c.pay.method,
@@ -194,7 +200,7 @@ export function RestockDialog({
             const cost = parseMoney(c.unitCost);
             const total = qty !== null && cost !== null ? lineTotal(qty, cost) : 0;
             const addedTotal = last ? lineTotal(roundQty(last.quantity + l.missing), last.unitCost) : 0;
-            // Prices are only compared in the same currency (there are no exchange rates).
+            // Prices are only compared in the same currency.
             const sameCurrency = l.currencyId === null || l.currencyId === c.currencyId;
             const change =
               sameCurrency && l.currentPrice && cost !== null && cost !== l.currentPrice ? (cost - l.currentPrice) / l.currentPrice : null;
@@ -265,7 +271,7 @@ export function RestockDialog({
                               value={c.unitCost}
                               onChange={(unitCost) => update(l.materialId, { unitCost })}
                               currencyId={c.currencyId}
-                              onCurrencyChange={(currencyId) => update(l.materialId, { currencyId })}
+                              onCurrencyChange={(currencyId) => update(l.materialId, { currencyId, rate: currencyRate(currencyId) })}
                               invalid={!!err('unitCost')}
                             />
                           </Field>
@@ -273,6 +279,13 @@ export function RestockDialog({
                             <Input type="date" value={c.orderDate} onChange={(e) => update(l.materialId, { orderDate: e.target.value })} invalid={!!err('orderDate')} />
                           </Field>
                         </div>
+                        <RateField
+                          currencyId={c.currencyId}
+                          rate={c.rate}
+                          onChange={(rate) => update(l.materialId, { rate })}
+                          error={err('rate')}
+                          amount={total}
+                        />
                         {qty !== null && roundQty(qty - l.missing) < 0 && (
                           <p className="text-rose-600">{t('At least {qty} is needed for this sale.', { qty: qtyText(l.missing, l.unit) })}</p>
                         )}
