@@ -279,6 +279,13 @@ const MIGRATIONS: ((db: AppDatabase) => void)[] = [
       JSON.stringify(main),
     ]);
     db.run("DELETE FROM settings WHERE key IN ('currencySymbol', 'currencyPosition', 'currencyDecimals')");
+    // Version 5 brings exchange rates back: the rates of version 3 (of each currency, and of each sale made in
+    // another currency) are kept here for it when both upgrades run together.
+    db.exec(`
+      CREATE TABLE v3_rates (kind TEXT NOT NULL, id INTEGER NOT NULL, rate REAL NOT NULL, PRIMARY KEY (kind, id));
+      INSERT INTO v3_rates (kind, id, rate) SELECT 'currency', id, rate FROM currencies WHERE rate > 0;
+      INSERT INTO v3_rates (kind, id, rate) SELECT 'sale', id, fx_rate FROM sales WHERE currency_id IS NOT NULL AND fx_rate > 0;
+    `);
 
     db.exec(`
       UPDATE sales SET unit_price = fx_unit_price, discount = COALESCE(fx_discount, 0), total = fx_total
@@ -313,6 +320,68 @@ const MIGRATIONS: ((db: AppDatabase) => void)[] = [
       CREATE INDEX idx_purchases_currency ON purchases(currency_id);
       CREATE INDEX idx_payments_currency ON payments(currency_id);
       CREATE INDEX idx_sale_materials_currency ON sale_materials(currency_id);
+    `);
+  },
+
+  // v5 — exchange rates again. Every currency has a rate (the value of 1 unit in the main currency), and every
+  // order, sale, payment, material line of a sale and stock count line keeps the rate it was made at, so totals,
+  // the home page, transactions and analysis are in the main currency. Coming from version 3, its rates are used
+  // again. Otherwise the rates of the other currencies used before are not known (version 4 had none): they stay
+  // empty and the program asks for them after the login.
+  // The payment methods become cash, bank transfer, phone payment and bill / invoice.
+  (db) => {
+    db.exec(`
+      ALTER TABLE currencies ADD COLUMN rate REAL;
+      ALTER TABLE sales ADD COLUMN rate REAL;
+      ALTER TABLE purchases ADD COLUMN rate REAL;
+      ALTER TABLE payments ADD COLUMN rate REAL;
+      ALTER TABLE sale_materials ADD COLUMN rate REAL;
+      ALTER TABLE stock_count_lines ADD COLUMN rate REAL;
+    `);
+    let main: number | null = null;
+    try {
+      const stored = JSON.parse(db.value<string>("SELECT value FROM settings WHERE key = 'defaultCurrencyId'") ?? 'null');
+      if (typeof stored === 'number' && db.value('SELECT 1 FROM currencies WHERE id = ?', [stored])) main = stored;
+    } catch {
+      main = null;
+    }
+    main ??= db.value<number>('SELECT id FROM currencies ORDER BY is_active DESC, id LIMIT 1');
+    if (main) {
+      db.run('UPDATE currencies SET rate = 1 WHERE id = ?', [main]);
+      for (const table of ['sales', 'purchases', 'payments', 'sale_materials', 'stock_count_lines']) {
+        db.run(`UPDATE ${table} SET rate = 1 WHERE currency_id = ?`, [main]);
+      }
+    }
+    if (db.value("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'v3_rates'")) {
+      db.exec(`
+        UPDATE currencies SET rate = (SELECT r.rate FROM v3_rates r WHERE r.kind = 'currency' AND r.id = currencies.id)
+          WHERE rate IS NULL;
+        UPDATE sales SET rate = (SELECT r.rate FROM v3_rates r WHERE r.kind = 'sale' AND r.id = sales.id) WHERE rate IS NULL;
+        DROP TABLE v3_rates;
+      `);
+    }
+    // Records still without a rate take the rate of their currency, if it has one; payments that of their bill.
+    for (const table of ['sales', 'purchases', 'sale_materials', 'stock_count_lines']) {
+      db.run(`UPDATE ${table} SET rate = (SELECT c.rate FROM currencies c WHERE c.id = ${table}.currency_id) WHERE rate IS NULL`);
+    }
+    db.exec(`
+      UPDATE payments SET rate = CASE
+          WHEN sale_id IS NOT NULL THEN (SELECT s.rate FROM sales s WHERE s.id = payments.sale_id)
+          WHEN purchase_id IS NOT NULL THEN (SELECT p.rate FROM purchases p WHERE p.id = payments.purchase_id)
+          ELSE (SELECT c.rate FROM currencies c WHERE c.id = payments.currency_id) END
+        WHERE rate IS NULL;
+      -- The material cost of a sale, in its currency: materials bought in another currency are converted.
+      UPDATE sales SET material_cost = COALESCE((
+          SELECT SUM(CASE WHEN sm.currency_id = sales.currency_id THEN sm.total_cost
+            ELSE CAST(ROUND((sm.total_cost) * (sm.rate / sales.rate)) AS INTEGER) END)
+          FROM sale_materials sm WHERE sm.sale_id = sales.id), 0);
+    `);
+    const method = (column: string) =>
+      `${column} = CASE ${column} WHEN 'card' THEN 'bank' WHEN 'check' THEN 'bank' WHEN 'mobile' THEN 'phone' WHEN 'other' THEN 'cash' ELSE ${column} END`;
+    db.exec(`
+      UPDATE payments SET ${method('method')};
+      UPDATE sales SET ${method('payment_method')};
+      UPDATE purchases SET ${method('payment_method')};
     `);
   },
 ];

@@ -26,14 +26,14 @@ import {
   tr,
 } from './common';
 import { currentLocale } from '../translate';
-import { moneyIn, sortAmounts, validCurrency } from './currencies';
+import { inMain, moneyIn, validCurrency, validRate } from './currencies';
 import { stockOf } from './inventory';
 
 export const PURCHASE_SELECT = `
 SELECT p.id, p.material_id AS materialId, m.name AS materialName, m.unit AS unit,
   p.supplier_id AS supplierId, c.name AS supplierName, c.company AS supplierCompany, c.phone AS supplierPhone,
   p.service_id AS serviceId, sv.name AS serviceName, sv.type AS serviceType,
-  p.order_date AS orderDate, p.quantity, p.unit_cost AS unitCost, p.total, p.paid, p.currency_id AS currencyId,
+  p.order_date AS orderDate, p.quantity, p.unit_cost AS unitCost, p.total, p.paid, p.currency_id AS currencyId, p.rate,
   p.payment_method AS paymentMethod, p.due_date AS dueDate, p.reference, p.notes, p.created_at AS createdAt
 FROM purchases_v p
 JOIN materials m ON m.id = p.material_id
@@ -54,7 +54,7 @@ export function mapPurchase(row: PurchaseRow, todayDate = today()): PurchaseList
 
 export const PAYMENT_COLUMNS = `id, direction, payment_date AS paymentDate, amount, method, sale_id AS saleId,
   purchase_id AS purchaseId, contact_id AS contactId, service_id AS serviceId, category, note, created_at AS createdAt,
-  currency_id AS currencyId`;
+  currency_id AS currencyId, rate`;
 
 export function listPurchases(db: AppDatabase, q: PurchaseQuery = {}): PurchaseList {
   const where = new Where();
@@ -68,16 +68,14 @@ export function listPurchases(db: AppDatabase, q: PurchaseQuery = {}): PurchaseL
 
   const from = `FROM purchases_v p JOIN materials m ON m.id = p.material_id
     LEFT JOIN contacts c ON c.id = p.supplier_id LEFT JOIN services sv ON sv.id = p.service_id`;
-  const summary = sortAmounts(
-    db,
-    db
-      .all<{ currencyId: number; count: number; total: number; paid: number }>(
-        `SELECT p.currency_id AS currencyId, COUNT(*) AS count, SUM(p.total) AS total, SUM(p.paid) AS paid
-         ${from} ${where} GROUP BY p.currency_id`,
-        where.params,
-      )
-      .map((r) => ({ ...r, balance: Math.max(0, r.total - r.paid) })),
-  );
+  // Totals in the main currency: each order at its own rate.
+  const sums = db.get<{ count: number; total: number; paid: number; balance: number }>(
+    `SELECT COUNT(*) AS count, COALESCE(SUM(${inMain('p.total', 'p.rate')}), 0) AS total,
+       COALESCE(SUM(${inMain('p.paid', 'p.rate')}), 0) AS paid,
+       COALESCE(SUM(${inMain('MAX(p.total - p.paid, 0)', 'p.rate')}), 0) AS balance
+     ${from} ${where}`,
+    where.params,
+  ) ?? { count: 0, total: 0, paid: 0, balance: 0 };
 
   const { limit, offset, page, pageSize } = paging(q);
   const t = today();
@@ -89,7 +87,7 @@ export function listPurchases(db: AppDatabase, q: PurchaseQuery = {}): PurchaseL
     ])
     .map((r) => mapPurchase(r, t));
 
-  return { rows, total: summary.reduce((n, r) => n + r.count, 0), page, pageSize, summary };
+  return { rows, total: sums.count, page, pageSize, summary: sums };
 }
 
 export function readPurchase(db: AppDatabase, id: number): PurchaseListItem {
@@ -113,6 +111,8 @@ export interface PurchaseFields {
   unitCost: number;
   total: number;
   currencyId: number;
+  /** The exchange rate of the order (1 in the main currency). */
+  rate: number;
   paymentMethod: PaymentMethod;
   amountPaid: number;
   dueDate: string | null;
@@ -133,12 +133,13 @@ export function materialCurrency(db: AppDatabase, materialId: number | null | un
  * Validates the order fields (shared by "new order" and "new material + first order").
  * `prefix` is put in front of field names so errors land on the right form fields.
  * Without a currency, the order is in the currency the material was last bought in (`materialId`), else the default.
+ * Without a rate, the order keeps `existing` (its currency and rate before a change) or takes the currency's rate.
  */
 export function validatePurchaseFields(
   db: AppDatabase,
   v: Validator,
   input: Omit<FirstPurchaseInput, 'amountPaid'> & { amountPaid?: number; notes?: string | null },
-  opts: { prefix?: string; isCreate: boolean; materialId?: number | null },
+  opts: { prefix?: string; isCreate: boolean; materialId?: number | null; existing?: { currencyId: number; rate: number | null } },
 ): PurchaseFields {
   const p = opts.prefix ?? '';
   const supplierId = v.ref(db, `${p}supplierId`, input.supplierId, 'contacts', { label: 'Seller' });
@@ -148,6 +149,8 @@ export function validatePurchaseFields(
   const unitCost = v.money(`${p}unitCost`, input.unitCost, { label: 'Price per unit', required: true });
   const total = lineTotal(quantity, unitCost);
   const currencyId = validCurrency(db, v, `${p}currencyId`, input.currencyId, materialCurrency(db, opts.materialId));
+  const keep = opts.existing && opts.existing.currencyId === currencyId ? opts.existing.rate : null;
+  const rate = validRate(db, v, `${p}rate`, input.rate, currencyId, keep);
   const paymentMethod = v.oneOf<PaymentMethod>(
     `${p}paymentMethod`,
     input.paymentMethod,
@@ -176,6 +179,7 @@ export function validatePurchaseFields(
     unitCost,
     total,
     currencyId,
+    rate,
     paymentMethod,
     amountPaid,
     dueDate: amountPaid >= total ? null : dueDate,
@@ -188,9 +192,9 @@ export function validatePurchaseFields(
 export function insertPurchase(db: AppDatabase, materialId: number, f: PurchaseFields): number {
   const now = nowIso();
   const id = db.run(
-    `INSERT INTO purchases (material_id, supplier_id, service_id, order_date, quantity, unit_cost, total, currency_id, payment_method,
-       due_date, reference, notes, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO purchases (material_id, supplier_id, service_id, order_date, quantity, unit_cost, total, currency_id, rate,
+       payment_method, due_date, reference, notes, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       materialId,
       f.supplierId,
@@ -200,6 +204,7 @@ export function insertPurchase(db: AppDatabase, materialId: number, f: PurchaseF
       f.unitCost,
       f.total,
       f.currencyId,
+      f.rate,
       f.paymentMethod,
       f.dueDate,
       f.reference,
@@ -215,9 +220,9 @@ export function insertPurchase(db: AppDatabase, materialId: number, f: PurchaseF
   );
   if (f.amountPaid > 0) {
     db.run(
-      `INSERT INTO payments (direction, payment_date, amount, currency_id, method, purchase_id, created_at)
-       VALUES ('out', ?, ?, ?, ?, ?, ?)`,
-      [f.orderDate, f.amountPaid, f.currencyId, f.paymentMethod, id, now],
+      `INSERT INTO payments (direction, payment_date, amount, currency_id, rate, method, purchase_id, created_at)
+       VALUES ('out', ?, ?, ?, ?, ?, ?, ?)`,
+      [f.orderDate, f.amountPaid, f.currencyId, f.rate, f.paymentMethod, id, now],
     );
   }
   // Remember the seller on the material the first time it is ordered.
@@ -291,7 +296,7 @@ export function updatePurchase(db: AppDatabase, id: number, input: PurchaseInput
   const v = new Validator();
   const materialId = v.ref(db, 'materialId', input.materialId, 'materials', { label: 'Material', required: true });
   // An order keeps its currency unless another one is chosen (its payments follow it).
-  const f = validatePurchaseFields(db, v, { ...input, currencyId: input.currencyId || existing.currencyId }, { isCreate: false });
+  const f = validatePurchaseFields(db, v, { ...input, currencyId: input.currencyId || existing.currencyId }, { isCreate: false, existing });
   if (v.ok && f.total < existing.paid) {
     v.fail(
       'unitCost',
@@ -309,7 +314,7 @@ export function updatePurchase(db: AppDatabase, id: number, input: PurchaseInput
   guardStock(db, [existing.materialId, materialId as number], input.force, () => {
     db.run(
       `UPDATE purchases SET material_id = ?, supplier_id = ?, service_id = ?, order_date = ?, quantity = ?, unit_cost = ?,
-         total = ?, currency_id = ?, payment_method = ?, due_date = ?, reference = ?, notes = ?, updated_at = ?
+         total = ?, currency_id = ?, rate = ?, payment_method = ?, due_date = ?, reference = ?, notes = ?, updated_at = ?
        WHERE id = ?`,
       [
         materialId,
@@ -320,6 +325,7 @@ export function updatePurchase(db: AppDatabase, id: number, input: PurchaseInput
         f.unitCost,
         f.total,
         f.currencyId,
+        f.rate,
         f.paymentMethod,
         f.total - existing.paid > 0 ? f.dueDate : null,
         f.reference,
@@ -328,7 +334,8 @@ export function updatePurchase(db: AppDatabase, id: number, input: PurchaseInput
         id,
       ],
     );
-    db.run('UPDATE payments SET currency_id = ? WHERE purchase_id = ?', [f.currencyId, id]);
+    // The payments of an order are in its currency, at its rate.
+    db.run('UPDATE payments SET currency_id = ?, rate = ? WHERE purchase_id = ?', [f.currencyId, f.rate, id]);
     const updated = db.run(
       'UPDATE material_prices SET material_id = ?, effective_date = ?, unit_cost = ?, currency_id = ? WHERE purchase_id = ?',
       [materialId, f.orderDate, f.unitCost, f.currencyId, id],

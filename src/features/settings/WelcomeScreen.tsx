@@ -80,16 +80,18 @@ export function WelcomeScreen() {
         const info = await api('app.info');
         if (info.isEmpty) await api('data.seedDemo');
       }
-      // The chosen currency becomes the default one: it is already in the list, or the default one becomes it.
+      // The chosen currency becomes the main one: it is already in the list (its rate converts the others), or the
+      // main one becomes it.
+      const existing = currencies.find((c) => c.code.toUpperCase() === currency.code.toUpperCase());
       const input: CurrencyInput = {
         code: currency.code,
         symbol: currency.symbol,
         position: currency.position,
         decimals: currency.decimals,
+        rate: existing && !existing.isDefault ? existing.rate : undefined,
         isActive: true,
         isDefault: true,
       };
-      const existing = currencies.find((c) => c.code.toUpperCase() === currency.code.toUpperCase());
       await api('currencies.update', { id: existing?.id ?? defaultId, input });
       await update({
         businessName: name.trim() || (mode === 'demo' ? t('Sunrise Kitchen & Catering') : ''),

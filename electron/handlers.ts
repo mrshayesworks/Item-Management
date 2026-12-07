@@ -6,7 +6,7 @@ import { authStatus, changePassword, keepDefaultPassword, login, sessionUser, ty
 import { AppError } from './services/common';
 import { tr } from './translate';
 import { contactOptions, createContact, deleteContact, getContact, listContacts, updateContact } from './services/contacts';
-import { createCurrency, deleteCurrency, listCurrencies, updateCurrency } from './services/currencies';
+import { createCurrency, deleteCurrency, listCurrencies, makeDefaultCurrency, setCurrencyRates, updateCurrency } from './services/currencies';
 import { dashboardSummary } from './services/dashboard';
 import { isDatabaseEmpty, seedDemoData } from './services/demo';
 import {
@@ -137,6 +137,8 @@ export function createHandlers(ctx: HandlerContext): Handlers {
       return updateCurrency(db(), id(a.id), obj(a.input));
     },
     'currencies.delete': (cid) => deleteCurrency(db(), id(cid)),
+    'currencies.makeDefault': (cid) => makeDefaultCurrency(db(), id(cid)),
+    'currencies.setRates': (rates) => setCurrencyRates(db(), Array.isArray(rates) ? rates : []),
     'dashboard.summary': () => dashboardSummary(db()),
 
     'contacts.list': (q) => listContacts(db(), opt(q)),

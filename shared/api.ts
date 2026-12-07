@@ -20,6 +20,7 @@ import type {
   CsvExportInput,
   Currency,
   CurrencyInput,
+  CurrencyRateInput,
   DashboardSummary,
   LedgerList,
   LedgerQuery,
@@ -75,11 +76,15 @@ export interface ApiMethods {
 
   'settings.get'(): Settings;
 
-  // The currencies of orders, services, sales and payments (no exchange rates: each amount keeps its currency).
+  // The currencies of orders, services, sales and payments, with their exchange rates to the main currency.
   'currencies.list'(): Currency[];
   'currencies.create'(input: CurrencyInput): Currency;
   'currencies.update'(args: { id: number; input: CurrencyInput }): Currency;
   'currencies.delete'(id: number): void;
+  /** Makes a currency the main one: totals and reports are then in it (the rates are converted). */
+  'currencies.makeDefault'(id: number): Currency;
+  /** Sets the rates of currencies that have none yet (data from a version without exchange rates). */
+  'currencies.setRates'(rates: CurrencyRateInput[]): Currency[];
   'settings.update'(patch: Partial<Settings>): Settings;
   'dashboard.summary'(): DashboardSummary;
 
@@ -197,5 +202,5 @@ export type ApiResponse<T> = { ok: true; data: T } | { ok: false; error: ApiErro
 
 /** Methods that change data; the UI refreshes its lists after any of these succeed. */
 export function isMutation(method: string): boolean {
-  return /\.(create|update|delete|addPrice|deletePrice|restore|seedDemo|reset)$/.test(method);
+  return /\.(create|update|delete|addPrice|deletePrice|makeDefault|setRates|restore|seedDemo|reset)$/.test(method);
 }

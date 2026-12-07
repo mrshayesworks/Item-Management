@@ -1,5 +1,4 @@
-import { sumByCurrency } from '@shared/money';
-import type { ContactBalance, ContactListItem, ContactRole, CurrencyAmount } from '@shared/types';
+import type { ContactListItem, ContactRole } from '@shared/types';
 import { Building2, Download, HandCoins, Pencil, Plus, Trash2, UserPlus, Users, Wallet } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
@@ -10,10 +9,10 @@ import { EmptyState, ErrorState, LoadingBlock, useConfirm, useToast } from '@/co
 import { SegmentedControl } from '@/components/ui/Form';
 import { api, errorMessage } from '@/lib/api';
 import { cn } from '@/lib/cn';
-import { useCurrencies } from '@/lib/currencies';
+import { useCurrencies, useMainMoney } from '@/lib/currencies';
 import { useDebounced, useNewParam, useQuery, useSessionState } from '@/lib/hooks';
 import { useFormat, useT } from '@/lib/i18n';
-import { Amounts } from '../shared/currency';
+import { MainCurrencyNote } from '../shared/currency';
 import { centsToNumber, useCsvExport } from '../shared/tables';
 import { ContactForm } from './ContactForm';
 
@@ -24,24 +23,10 @@ export function RoleBadge({ role }: { role: ContactRole }) {
   return <Badge tone="gray">{t('Buyer & seller')}</Badge>;
 }
 
-/** One figure of a contact's balances, by currency, without the zeros (amounts in different currencies are never added). */
-export function balanceAmounts(balances: ContactBalance[], pick: (b: ContactBalance) => number): CurrencyAmount[] {
-  return balances.map((b) => ({ currencyId: b.currencyId, amount: pick(b) })).filter((a) => a.amount !== 0);
-}
-
-const NO_MONEY: Omit<ContactBalance, 'currencyId'> = {
-  salesTotal: 0,
-  received: 0,
-  receivable: 0,
-  purchasesTotal: 0,
-  paid: 0,
-  payable: 0,
-  otherIn: 0,
-  otherOut: 0,
-};
-
 export function ContactsPage() {
-  const { list, get, defaultId } = useCurrencies();
+  // Every amount with a contact is in the main currency (each record at its own exchange rate).
+  const money = useMainMoney();
+  const { main } = useCurrencies();
   const t = useT();
   const f = useFormat();
   const navigate = useNavigate();
@@ -62,26 +47,26 @@ export function ContactsPage() {
     }
   }, [isNew, clearNew]);
 
-  // Totals of all contacts, by currency (the default currency first).
-  const totals = useMemo(() => {
-    const sum = (pick: (b: ContactBalance) => number) => {
-      const sums = sumByCurrency((data ?? []).flatMap((c) => balanceAmounts(c.balances, pick)));
-      return list.flatMap((cur) => sums.filter((s) => s.currencyId === cur.id));
-    };
-    return { receivable: sum((b) => b.receivable), payable: sum((b) => b.payable) };
-  }, [data, list]);
+  // Totals of all contacts.
+  const totals = useMemo(
+    () => ({
+      receivable: (data ?? []).reduce((sum, c) => sum + c.balance.receivable, 0),
+      payable: (data ?? []).reduce((sum, c) => sum + c.balance.payable, 0),
+    }),
+    [data],
+  );
 
-  // One row per contact and currency used with them; a contact without money records gets one row in the default currency.
   const exportRows = () =>
-    (data ?? []).flatMap((c) =>
-      (c.balances.length ? c.balances : [{ ...NO_MONEY, currencyId: defaultId }]).map((b) => [
+    (data ?? []).map((c) => {
+      const b = c.balance;
+      return [
         c.name,
         c.role,
         c.company,
         c.job,
         c.phone,
         c.address,
-        get(b.currencyId)?.code ?? '',
+        main?.code ?? '',
         centsToNumber(b.salesTotal),
         centsToNumber(b.received + b.otherIn),
         centsToNumber(b.receivable),
@@ -89,8 +74,8 @@ export function ContactsPage() {
         centsToNumber(b.paid + b.otherOut),
         centsToNumber(b.payable),
         c.lastActivity,
-      ]),
-    );
+      ];
+    });
 
   const remove = async (c: ContactListItem) => {
     const ok = await confirm({ title: t('Delete "{name}"?', { name: c.name }), message: t('This contact will be removed.'), confirmText: t('Delete contact') });
@@ -159,14 +144,10 @@ export function ContactsPage() {
         </div>
         <div className="grid grid-cols-3 gap-3">
           <StatCard label={t('Contacts')} value={data?.length ?? '—'} icon={Users} />
-          <StatCard
-            label={t('Customers owe you')}
-            value={<Amounts amounts={totals.receivable} />}
-            icon={HandCoins}
-            tone={totals.receivable.length ? 'amber' : 'slate'}
-          />
-          <StatCard label={t('You owe sellers')} value={<Amounts amounts={totals.payable} />} icon={Wallet} tone={totals.payable.length ? 'red' : 'slate'} />
+          <StatCard label={t('Customers owe you')} value={money(totals.receivable)} icon={HandCoins} tone={totals.receivable ? 'amber' : 'slate'} />
+          <StatCard label={t('You owe sellers')} value={money(totals.payable)} icon={Wallet} tone={totals.payable ? 'red' : 'slate'} />
         </div>
+        <MainCurrencyNote className="-mt-2" />
         <div className={cn('card overflow-hidden transition-opacity', loading && data && 'opacity-60')}>
           {error && !data ? (
             <ErrorState error={error} onRetry={reload} />
@@ -200,10 +181,10 @@ export function ContactsPage() {
                 </thead>
                 <tbody>
                   {data.map((c) => {
-                    const received = balanceAmounts(c.balances, (b) => b.received + b.otherIn);
-                    const paid = balanceAmounts(c.balances, (b) => b.paid + b.otherOut);
-                    const owesYou = balanceAmounts(c.balances, (b) => b.receivable);
-                    const youOwe = balanceAmounts(c.balances, (b) => b.payable);
+                    const received = c.balance.received + c.balance.otherIn;
+                    const paid = c.balance.paid + c.balance.otherOut;
+                    const owesYou = c.balance.receivable;
+                    const youOwe = c.balance.payable;
                     return (
                       <tr key={c.id} className="row-link" onClick={() => navigate(`/contacts/${c.id}`)}>
                         <td className="max-w-[16rem]">
@@ -226,19 +207,10 @@ export function ContactsPage() {
                           </div>
                         </td>
                         <td className="whitespace-nowrap">{c.phone ?? <span className="text-slate-400">—</span>}</td>
-                        {/* One line per currency: amounts in different currencies are never added together. */}
-                        <td className="num">
-                          <Amounts amounts={received} empty={<span className="text-slate-300">—</span>} />
-                        </td>
-                        <td className="num">
-                          <Amounts amounts={paid} empty={<span className="text-slate-300">—</span>} />
-                        </td>
-                        <td className={cn('num', owesYou.length ? 'font-semibold text-amber-700' : 'text-slate-300')}>
-                          <Amounts amounts={owesYou} empty="—" />
-                        </td>
-                        <td className={cn('num', youOwe.length ? 'font-semibold text-rose-700' : 'text-slate-300')}>
-                          <Amounts amounts={youOwe} empty="—" />
-                        </td>
+                        <td className="num">{received ? money(received) : <span className="text-slate-300">—</span>}</td>
+                        <td className="num">{paid ? money(paid) : <span className="text-slate-300">—</span>}</td>
+                        <td className={cn('num', owesYou ? 'font-semibold text-amber-700' : 'text-slate-300')}>{owesYou ? money(owesYou) : '—'}</td>
+                        <td className={cn('num', youOwe ? 'font-semibold text-rose-700' : 'text-slate-300')}>{youOwe ? money(youOwe) : '—'}</td>
                         <td className="whitespace-nowrap text-slate-600">{c.lastActivity ? f.date(c.lastActivity) : '—'}</td>
                         <td className="col-actions" onClick={(e) => e.stopPropagation()}>
                           <div className="flex justify-end gap-0.5">

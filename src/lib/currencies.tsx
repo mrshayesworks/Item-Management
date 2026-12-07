@@ -6,18 +6,24 @@ import { api } from './api';
 import { useQuery } from './hooks';
 import { useI18n } from './i18n';
 
-// Every amount is kept in its own currency (the one of its order, service, sale or payment). There are no
-// exchange rates: amounts in different currencies are never added together, so totals are lists by currency.
+// Every amount is kept in its own currency (the one of its order, service, sale or payment). One currency is the
+// main (default) one: totals, the home page, transactions and analysis are in it. Every other currency has an
+// exchange rate (the value of 1 unit in the main currency), and each record keeps the rate it was made at.
 
 interface CurrenciesValue {
-  /** All currencies: the default one first. */
+  /** All currencies: the main (default) one first. */
   list: Currency[];
   /** The currencies offered in new records. */
   active: Currency[];
-  /** Chosen first in new records. */
+  /** The main currency: chosen first in new records; totals and reports are in it. */
   defaultId: number;
+  main: Currency;
   get(id: number | null | undefined): Currency | undefined;
-  /** How amounts of a currency are written (the default currency when the id is unknown). */
+  /** The rate of a currency today: the value of 1 unit in the main currency (1 for it; null: not set yet). */
+  rate(id: number | null | undefined): number | null;
+  /** Currencies whose rate is not set yet (data from before rates), asked for after the login. */
+  missingRates: Currency[];
+  /** How amounts of a currency are written (the main currency when the id is unknown). */
   format(id: number | null | undefined): MoneyFormat;
 }
 
@@ -31,13 +37,17 @@ export function CurrenciesProvider({ children }: { children: ReactNode }) {
   const value = useMemo<CurrenciesValue | null>(() => {
     if (!data) return null;
     const byId = new Map(data.map((c) => [c.id, c]));
-    const defaultId = data.find((c) => c.isDefault)?.id ?? data[0]?.id ?? 0;
+    const main = data.find((c) => c.isDefault) ?? data[0];
+    const defaultId = main?.id ?? 0;
     const formats = new Map(data.map((c) => [c.id, currencyFormat(c)]));
     return {
       list: data,
       active: data.filter((c) => c.isActive),
       defaultId,
+      main,
       get: (id) => (id ? byId.get(id) : undefined),
+      rate: (id) => (!id || id === defaultId ? 1 : byId.get(id)?.rate ?? null),
+      missingRates: data.filter((c) => !c.isDefault && !c.rate),
       format: (id) => (id && formats.get(id)) || formats.get(defaultId) || EMPTY,
     };
   }, [data]);
@@ -67,12 +77,19 @@ export function useMoney(): (cents: number | null | undefined, currencyId: numbe
   return useCallback((cents, currencyId) => formatMoney(cents, format(currencyId), locale), [format, locale]);
 }
 
-/** Short money for chart axes, in a currency: $950, $12K, 1.2M ₽. */
-export function useCompactMoney(): (cents: number, currencyId: number | null | undefined) => string {
+/** Returns a function that writes an amount of the main currency (totals and reports). */
+export function useMainMoney(): (cents: number | null | undefined) => string {
+  const money = useMoney();
+  const { defaultId } = useCurrencies();
+  return useCallback((cents) => money(cents, defaultId), [money, defaultId]);
+}
+
+/** Short money for chart axes: $950, $12K, 1.2M ₽ (in the main currency when no currency is given). */
+export function useCompactMoney(): (cents: number, currencyId?: number | null) => string {
   const { format } = useCurrencies();
   const { locale } = useI18n();
   return useCallback(
-    (cents: number, currencyId: number | null | undefined) => {
+    (cents: number, currencyId?: number | null) => {
       const fmt = format(currencyId);
       const units = cents / 100;
       if (Math.abs(units) < 10_000) return formatMoney(Math.round(units) * 100, { ...fmt, currencyDecimals: 0 }, locale);

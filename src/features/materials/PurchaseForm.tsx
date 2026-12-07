@@ -1,5 +1,5 @@
 import { todayLocal } from '@shared/dates';
-import { centsToInput, lineTotal, parseMoney, parseQty } from '@shared/money';
+import { centsToInput, lineTotal, parseMoney, parseQty, toMain } from '@shared/money';
 import type { MaterialOption, PurchaseDetail } from '@shared/types';
 import { ChevronDown, ChevronUp, Info, PackagePlus, PencilLine, TrendingDown, TrendingUp } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -11,7 +11,7 @@ import { CancelButton, Modal } from '@/components/ui/Overlay';
 import { api } from '@/lib/api';
 import { useCurrencies, useMoney } from '@/lib/currencies';
 import { useFormat, useT } from '@/lib/i18n';
-import { MoneyCurrencyInput } from '../shared/currency';
+import { MoneyCurrencyInput, RateField, useRecordRate } from '../shared/currency';
 import { FormError, PaymentFields, amountPaidNow, initialPayment, useSubmit, type PaymentState } from '../shared/forms';
 import { ContactPicker, useMaterialOptions, useServiceOptions } from '../shared/pickers';
 import { MaterialPicker } from './MaterialPicker';
@@ -60,7 +60,7 @@ export function PurchaseForm({
   defaults?: PurchaseDefaults;
 }) {
   const money = useMoney();
-  const { defaultId } = useCurrencies();
+  const { defaultId, rate: currencyRate } = useCurrencies();
   const t = useT();
   const f = useFormat();
   const [form, setForm] = useState<State>(() => blank(defaultId));
@@ -109,6 +109,13 @@ export function PurchaseForm({
   }, [open, purchaseId]);
 
   const material = useMemo(() => materials?.find((m) => m.id === form.materialId) ?? null, [materials, form.materialId]);
+  // The exchange rate of an order in another currency than the main one: the currency's rate for a new order; an
+  // edited order keeps its own rate while its currency stays the same.
+  const { isMain, rate, setRate } = useRecordRate(
+    form.currencyId,
+    loaded ? { currencyId: loaded.currencyId, rate: loaded.rate } : null,
+    `${open}:${purchaseId ?? 'new'}`,
+  );
 
   // The price of a new order starts at the material's current price, in the currency of that price.
   const lastPriceFields = (m: MaterialOption): Partial<State> =>
@@ -158,10 +165,13 @@ export function PurchaseForm({
   const qty = parseQty(form.quantity);
   const cost = parseMoney(form.unitCost);
   const total = qty !== null && cost !== null ? lineTotal(qty, cost) : 0;
-  // Compared with the last price only when both are in the same currency (no exchange rates).
+  // Compared with the last price only when both are in the same currency.
   const lastPrice = isEdit || material?.currencyId !== form.currencyId ? null : material?.currentPrice ?? null;
   const change = lastPrice && cost !== null && cost !== lastPrice ? (cost - lastPrice) / lastPrice : null;
-  const dirty = JSON.stringify(form) !== JSON.stringify(initial.current);
+  // The total in the main currency, at the rate of the order (unknown while the rate box is empty).
+  const totalInMain = isMain ? null : toMain(total, rate);
+  const startRate = loaded && loaded.currencyId === form.currencyId && loaded.rate ? loaded.rate : currencyRate(form.currencyId);
+  const dirty = JSON.stringify(form) !== JSON.stringify(initial.current) || (!isMain && rate !== startRate);
   const payLater = !isEdit && form.pay.mode !== 'full';
 
   const save = async () => {
@@ -173,6 +183,8 @@ export function PurchaseForm({
       quantity: qty ?? (undefined as unknown as number),
       unitCost: cost ?? (undefined as unknown as number),
       currencyId: form.currencyId,
+      // No rate for the main currency; an empty rate box lets the server ask for it.
+      rate: isMain ? undefined : rate ?? 0,
       paymentMethod: form.pay.method,
       amountPaid: isEdit ? undefined : amountPaidNow(form.pay, total),
       dueDate: isEdit ? loaded?.dueDate ?? null : form.pay.mode === 'full' ? null : form.pay.dueDate || null,
@@ -201,6 +213,7 @@ export function PurchaseForm({
           <FormError message={formError} />
           <div className="mr-2 text-right text-sm text-slate-500">
             {t('Total')} <span className="ml-1 text-lg font-semibold text-slate-900">{money(total, form.currencyId)}</span>
+            {!isMain && <div className="text-xs text-slate-400">≈ {totalInMain === null ? '—' : money(totalInMain, defaultId)}</div>}
           </div>
           <CancelButton />
           <Button variant="primary" loading={saving} disabled={loading} onClick={() => void save()}>
@@ -246,10 +259,11 @@ export function PurchaseForm({
                 invalid={!!errors.unitCost}
               />
             </Field>
-            <Field label={t('Order total')}>
+            <Field label={t('Order total')} hint={isMain ? undefined : `≈ ${totalInMain === null ? '—' : money(totalInMain, defaultId)}`}>
               <div className="flex h-10 items-center rounded-xl bg-brand-50 px-3 text-lg font-semibold text-brand-900">{money(total, form.currencyId)}</div>
             </Field>
           </div>
+          <RateField currencyId={form.currencyId} rate={rate} onChange={setRate} error={errors.rate} />
           {change !== null && lastPrice !== null && (
             <Hint icon={change > 0 ? TrendingUp : TrendingDown} tone={change > 0.1 ? 'warn' : 'info'}>
               {change > 0

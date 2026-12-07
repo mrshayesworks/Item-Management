@@ -3,64 +3,62 @@ import type { DashboardMoney, DashboardSummary, OpenBill } from '../../shared/ty
 import type { AppDatabase } from '../db/database';
 import { restaurantCost } from './analysis';
 import { today } from './common';
-import { defaultCurrencyId, sortAmounts } from './currencies';
+import { inMain } from './currencies';
 import { openBills, outstandingTotals } from './payments';
 import { listPurchases } from './purchases';
 import { listSales } from './sales';
 
-/** The figures of the home page in one currency (no exchange rates: each currency has its own). */
-function figuresIn(
+/** SQL: the sum of an amount in the main currency (0 when there is nothing). */
+function sumMain(amount: string, rate = 'rate'): string {
+  return `COALESCE(SUM(${inMain(amount, rate)}), 0)`;
+}
+
+/** The figures of the home page, in the main currency (each record at its own rate). */
+function homeFigures(
   db: AppDatabase,
-  currencyId: number,
   t: string,
   monthFrom: string,
-  outstanding: { receivable: number; payable: number } | undefined,
-  restaurantIds: number[],
+  outstanding: { receivable: number; payable: number },
 ): DashboardMoney {
   const month = db.get<{ cnt: number; revenue: number }>(
-    'SELECT COUNT(*) AS cnt, COALESCE(SUM(total), 0) AS revenue FROM sales WHERE sale_date >= ? AND sale_date <= ? AND currency_id = ?',
-    [monthFrom, t, currencyId],
+    `SELECT COUNT(*) AS cnt, ${sumMain('total')} AS revenue FROM sales WHERE sale_date >= ? AND sale_date <= ?`,
+    [monthFrom, t],
   ) ?? { cnt: 0, revenue: 0 };
-  // Materials of normal services used this month and bought in this currency, and the restaurants' food cost in it.
+  // Materials used by the normal services' sales this month, and the restaurants' food cost.
   const normalCost = Number(
     db.value(
-      `SELECT COALESCE(SUM(sm.total_cost), 0) FROM sale_materials sm JOIN sales s ON s.id = sm.sale_id
-         JOIN services sv ON sv.id = s.service_id
-       WHERE s.sale_date >= ? AND s.sale_date <= ? AND sm.currency_id = ? AND sv.type = 'normal'`,
-      [monthFrom, t, currencyId],
+      `SELECT ${sumMain('s.material_cost', 's.rate')} FROM sales s JOIN services sv ON sv.id = s.service_id
+       WHERE s.sale_date >= ? AND s.sale_date <= ? AND sv.type = 'normal'`,
+      [monthFrom, t],
     ),
   );
-  const materialCost = normalCost + restaurantIds.reduce((sum, id) => sum + restaurantCost(db, id, monthFrom, t, currencyId).cogs, 0);
+  const restaurantIds = db.all<{ id: number }>("SELECT id FROM services WHERE type = 'restaurant'").map((r) => r.id);
+  const materialCost = normalCost + restaurantIds.reduce((sum, id) => sum + restaurantCost(db, id, monthFrom, t).cogs, 0);
 
   const cash = (from: string, to: string) =>
     db.get<{ moneyIn: number; moneyOut: number }>(
-      `SELECT COALESCE(SUM(CASE WHEN direction = 'in' THEN amount ELSE 0 END), 0) AS moneyIn,
-         COALESCE(SUM(CASE WHEN direction = 'out' THEN amount ELSE 0 END), 0) AS moneyOut
-       FROM payments WHERE payment_date >= ? AND payment_date <= ? AND currency_id = ?`,
-      [from, to, currencyId],
+      `SELECT COALESCE(SUM(CASE WHEN direction = 'in' THEN ${inMain('amount', 'rate')} ELSE 0 END), 0) AS moneyIn,
+         COALESCE(SUM(CASE WHEN direction = 'out' THEN ${inMain('amount', 'rate')} ELSE 0 END), 0) AS moneyOut
+       FROM payments WHERE payment_date >= ? AND payment_date <= ?`,
+      [from, to],
     ) ?? { moneyIn: 0, moneyOut: 0 };
   const monthCash = cash(monthFrom, t);
   const todayCash = cash(t, t);
   const purchased = Number(
-    db.value('SELECT COALESCE(SUM(total), 0) FROM purchases WHERE order_date >= ? AND order_date <= ? AND currency_id = ?', [
-      monthFrom,
-      t,
-      currencyId,
-    ]),
+    db.value(`SELECT ${sumMain('total')} FROM purchases WHERE order_date >= ? AND order_date <= ?`, [monthFrom, t]),
   );
   const todaySales = db.get<{ cnt: number; revenue: number }>(
-    'SELECT COUNT(*) AS cnt, COALESCE(SUM(total), 0) AS revenue FROM sales WHERE sale_date = ? AND currency_id = ?',
-    [t, currencyId],
+    `SELECT COUNT(*) AS cnt, ${sumMain('total')} AS revenue FROM sales WHERE sale_date = ?`,
+    [t],
   ) ?? { cnt: 0, revenue: 0 };
 
   const seriesFrom = addDays(t, -29);
-  const byDay = (sql: string) =>
-    new Map(db.all<{ d: string; v: number }>(sql, [seriesFrom, t, currencyId]).map((r) => [r.d, r.v]));
+  const byDay = (sql: string) => new Map(db.all<{ d: string; v: number }>(sql, [seriesFrom, t]).map((r) => [r.d, r.v]));
   const revenueByDay = byDay(
-    'SELECT sale_date AS d, SUM(total) AS v FROM sales WHERE sale_date >= ? AND sale_date <= ? AND currency_id = ? GROUP BY sale_date',
+    `SELECT sale_date AS d, ${sumMain('total')} AS v FROM sales WHERE sale_date >= ? AND sale_date <= ? GROUP BY sale_date`,
   );
   const purchasedByDay = byDay(
-    'SELECT order_date AS d, SUM(total) AS v FROM purchases WHERE order_date >= ? AND order_date <= ? AND currency_id = ? GROUP BY order_date',
+    `SELECT order_date AS d, ${sumMain('total')} AS v FROM purchases WHERE order_date >= ? AND order_date <= ? GROUP BY order_date`,
   );
   const series = bucketKeys(seriesFrom, t, 'day').map((key) => ({
     key,
@@ -70,7 +68,6 @@ function figuresIn(
   }));
 
   return {
-    currencyId,
     month: {
       revenue: month.revenue,
       materialCost,
@@ -81,8 +78,8 @@ function figuresIn(
       purchased,
     },
     todayStats: { revenue: todaySales.revenue, moneyIn: todayCash.moneyIn, moneyOut: todayCash.moneyOut, salesCount: todaySales.cnt },
-    receivable: outstanding?.receivable ?? 0,
-    payable: outstanding?.payable ?? 0,
+    receivable: outstanding.receivable,
+    payable: outstanding.payable,
     series,
   };
 }
@@ -91,22 +88,6 @@ export function dashboardSummary(db: AppDatabase): DashboardSummary {
   const t = today();
   const monthFrom = startOfMonth(t);
   const outstanding = outstandingTotals(db, t);
-  const restaurantIds = db.all<{ id: number }>("SELECT id FROM services WHERE type = 'restaurant'").map((r) => r.id);
-
-  // The default currency, and every other currency used this month or with open bills.
-  const used = db.all<{ currencyId: number }>(
-    `SELECT currency_id AS currencyId FROM sales WHERE sale_date >= ? AND sale_date <= ?
-     UNION SELECT currency_id FROM purchases WHERE order_date >= ? AND order_date <= ?
-     UNION SELECT currency_id FROM payments WHERE payment_date >= ? AND payment_date <= ?`,
-    [monthFrom, t, monthFrom, t, monthFrom, t],
-  );
-  const ids = new Set([defaultCurrencyId(db), ...used.map((r) => r.currencyId), ...outstanding.byCurrency.map((o) => o.currencyId)]);
-  const money = sortAmounts(
-    db,
-    Array.from(ids, (currencyId) => ({ currencyId })),
-  ).map(({ currencyId }) =>
-    figuresIn(db, currencyId, t, monthFrom, outstanding.byCurrency.find((o) => o.currencyId === currencyId), restaurantIds),
-  );
 
   const bills = openBills(db);
   const overdue: OpenBill[] = [...bills.receivables, ...bills.payables]
@@ -118,7 +99,7 @@ export function dashboardSummary(db: AppDatabase): DashboardSummary {
   return {
     today: t,
     month: { from: monthFrom, to: t },
-    money,
+    money: homeFigures(db, t, monthFrom, outstanding),
     overdueCount: outstanding.overdueCount,
     recentSales: listSales(db, { pageSize: 6 }).rows,
     recentPurchases: listPurchases(db, { pageSize: 6 }).rows,

@@ -5,13 +5,14 @@ import { Button, IconButton } from '@/components/ui/Button';
 import { ChartCard, SERIES } from '@/components/ui/Charts';
 import { Badge, Card, DetailList, PageHeader, StatCard, Tabs, TypeBadge } from '@/components/ui/Display';
 import { EmptyState, ErrorState, LoadingBlock, useConfirm, useToast } from '@/components/ui/Feedback';
+import { SegmentedControl } from '@/components/ui/Form';
 import { api, errorMessage } from '@/lib/api';
 import { cn } from '@/lib/cn';
-import { useMoney } from '@/lib/currencies';
+import { currencyLabel, useCurrencies, useMainMoney, useMoney } from '@/lib/currencies';
 import { useQuery } from '@/lib/hooks';
 import { useFormat, useT } from '@/lib/i18n';
 import { useActions } from '../actions/ActionsProvider';
-import { Amounts, CurrencyTabs } from '../shared/currency';
+import { MainCurrencyNote, MoneyMain } from '../shared/currency';
 import { PurchasesTable } from '../shared/tables';
 import { MaterialForm } from './MaterialForm';
 import { PriceForm } from './StockForms';
@@ -21,6 +22,8 @@ type Tab = 'orders' | 'prices' | 'usage';
 export function MaterialDetailPage() {
   const id = Number(useParams().id);
   const money = useMoney();
+  const mainMoney = useMainMoney();
+  const { get: getCurrency } = useCurrencies();
   const t = useT();
   const f = useFormat();
   const navigate = useNavigate();
@@ -33,8 +36,8 @@ export function MaterialDetailPage() {
   const [chartCurrency, setChartCurrency] = useState<number | null>(null);
   const { data: m, error, reload } = useQuery(() => api('materials.get', id), [id]);
 
-  // The chart shows the prices of one currency (prices in different currencies cannot be compared without exchange
-  // rates): the currency of the current price, or the one chosen above the chart. A line needs two prices.
+  // The chart shows the prices of one currency (a price keeps no exchange rate, so prices in different currencies
+  // are not compared): the currency of the current price, or the one chosen above the chart. A line needs two prices.
   const chart = useMemo(() => {
     const prices = m?.prices ?? [];
     const counts = new Map<number, number>(); // the most recent currency first
@@ -144,19 +147,20 @@ export function MaterialDetailPage() {
         />
         <StatCard
           label={t('Bought in total')}
-          value={<Amounts amounts={m.purchasesTotal} empty={money(0, m.currencyId)} />}
+          value={mainMoney(m.purchasesTotal)}
           sub={`${t('Orders: {count}', { count: m.ordersCount })} · ${f.qty(m.purchasedQty)} ${m.unit}`}
           icon={ShoppingCart}
           tone="violet"
         />
         <StatCard
           label={t('Still to pay')}
-          value={<Amounts amounts={m.unpaidTotal} empty={money(0, m.currencyId)} />}
+          value={mainMoney(m.unpaidTotal)}
           sub={t('to sellers')}
           icon={Wallet}
-          tone={m.unpaidTotal.length ? 'red' : 'slate'}
+          tone={m.unpaidTotal > 0 ? 'red' : 'slate'}
         />
       </div>
+      <MainCurrencyNote className="-mt-2 mb-5" />
 
       <Card className="mb-5">
         <DetailList
@@ -232,7 +236,16 @@ export function MaterialDetailPage() {
               format={(cents) => money(cents, chart.currencyId)}
               height={230}
               firstColumn={t('Date')}
-              extraActions={<CurrencyTabs value={chart.currencyId ?? 0} onChange={setChartCurrency} currencies={chart.currencies} />}
+              extraActions={
+                chart.currencies.length > 1 ? (
+                  <SegmentedControl
+                    size="sm"
+                    value={String(chart.currencyId ?? '')}
+                    onChange={(v) => setChartCurrency(Number(v))}
+                    options={chart.currencies.map((cid) => ({ value: String(cid), label: currencyLabel(getCurrency(cid)) }))}
+                  />
+                ) : undefined
+              }
             />
           )}
           <Card
@@ -330,7 +343,9 @@ export function MaterialDetailPage() {
                       {f.qty(u.quantity)} {m.unit}
                     </td>
                     <td className="num">{money(u.unitCost, u.currencyId)}</td>
-                    <td className="num font-medium">{money(u.totalCost, u.currencyId)}</td>
+                    <td className="num font-medium">
+                      <MoneyMain cents={u.totalCost} currencyId={u.currencyId} rate={u.rate} />
+                    </td>
                   </tr>
                 ))}
               </tbody>

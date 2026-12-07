@@ -12,7 +12,8 @@ import {
   startOfWeek,
   weekdayIndex,
 } from '../shared/dates';
-import { centsToInput, formatAmount, formatMoney, lineTotal, parseMoney, parseQty } from '../shared/money';
+import { isMutation } from '../shared/api';
+import { centsToInput, convertAmount, formatAmount, formatMoney, formatRate, lineTotal, parseMoney, parseQty, parseRate, rateToInput, toMain } from '../shared/money';
 
 describe('dates', () => {
   it('validates dates', () => {
@@ -98,5 +99,35 @@ describe('money', () => {
     expect(lineTotal(3, 333)).toBe(999);
     expect(lineTotal(0.333, 1000)).toBe(333);
     expect(lineTotal(2.5, 199)).toBe(498);
+  });
+});
+
+describe('exchange rates', () => {
+  it('reads rates typed with a dot or a comma, and writes them back without losing digits', () => {
+    expect(parseRate('92.5')).toBe(92.5);
+    expect(parseRate('92,5')).toBe(92.5);
+    expect(parseRate('1,380.5')).toBe(1380.5);
+    expect(parseRate(' 0.0108 ')).toBe(0.0108);
+    for (const bad of ['', '0', '-1', 'abc', '1.2.3', null, undefined]) expect(parseRate(bad)).toBeNull();
+    expect(rateToInput(1 / 92.5)).toBe('0.0108108');
+    expect(rateToInput(0.0000001)).toBe('0.0000001');
+    expect(rateToInput(null)).toBe('');
+    expect(formatRate(1380.5, 'en-US')).toBe('1,380.5');
+    expect(formatRate(null)).toBe('—');
+  });
+
+  it('converts amounts in whole cents', () => {
+    expect(toMain(10000, 1.08)).toBe(10800);
+    expect(toMain(10000, null)).toBeNull();
+    expect(convertAmount(7000000, 0.01, 1)).toBe(70000); // 70 000 ₽ at 0.01 → $700
+    expect(convertAmount(10000, 1, 0.0125)).toBe(800000); // $100 at 1 ₽ = $0.0125 → 8 000 ₽
+    expect(convertAmount(12345, 0.5, 0.5)).toBe(12345);
+  });
+
+  it('refreshes the screens after every change of data, the currency changes included', () => {
+    for (const m of ['sales.create', 'payments.update', 'currencies.delete', 'currencies.makeDefault', 'currencies.setRates', 'data.reset']) {
+      expect(isMutation(m), m).toBe(true);
+    }
+    for (const m of ['currencies.list', 'sales.get', 'analysis.overview', 'materials.pricesAt']) expect(isMutation(m), m).toBe(false);
   });
 });

@@ -1,4 +1,5 @@
 import { SERVICE_TYPES, type ServiceType } from '@shared/constants';
+import { toMain } from '@shared/money';
 import type { StatusFilter } from '@shared/types';
 import { Clock, Coins, Download, History, LayoutGrid, Pencil, Plus, ReceiptText, Trash2, UtensilsCrossed, Wrench } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
@@ -11,10 +12,10 @@ import { Select, Switch } from '@/components/ui/Form';
 import { api, errorMessage } from '@/lib/api';
 import { cn } from '@/lib/cn';
 import { useDebounced, useNewParam, useQuery, useSessionState, useTab } from '@/lib/hooks';
-import { useCurrencies, useMoney } from '@/lib/currencies';
+import { useCurrencies, useMainMoney, useMoney } from '@/lib/currencies';
 import { useFormat, useT } from '@/lib/i18n';
 import { useActions } from '../actions/ActionsProvider';
-import { Amounts } from '../shared/currency';
+import { MainCurrencyNote } from '../shared/currency';
 import { useServiceOptions } from '../shared/pickers';
 import { SalesTable, centsToNumber, useCsvExport } from '../shared/tables';
 import { ServiceForm } from './ServiceForm';
@@ -74,8 +75,8 @@ export function SalesPage() {
 }
 
 function SalesHistory() {
-  const money = useMoney();
-  const { get: getCurrency } = useCurrencies();
+  const mainMoney = useMainMoney();
+  const { get: getCurrency, main } = useCurrencies();
   const t = useT();
   const f = useFormat();
   const actions = useActions();
@@ -111,14 +112,15 @@ function SalesHistory() {
         t('Buyer'),
         t('Company'),
         t('Quantity'),
-        // Every amount of a row is in the currency of its sale.
+        // Every amount of a row is in the currency of its sale, at its exchange rate; the total also in the main currency.
         t('Currency'),
+        t('Exchange rate'),
         t('Price per unit'),
         t('Discount'),
         t('Total'),
+        t('Total in {code}', { code: main?.code ?? '' }),
         t('Material cost'),
         t('Profit'),
-        t('Materials in other currencies'),
         t('Received'),
         t('Still owed'),
         t('Status'),
@@ -135,12 +137,16 @@ function SalesHistory() {
         s.buyerCompany,
         s.quantity,
         getCurrency(s.currencyId)?.code ?? null,
+        s.rate,
         centsToNumber(s.unitPrice),
         centsToNumber(s.discount),
         centsToNumber(s.total),
+        (() => {
+          const inMain = toMain(s.total, s.rate);
+          return inMain === null ? null : centsToNumber(inMain);
+        })(),
         s.serviceType === 'normal' ? centsToNumber(s.materialCost) : null,
         s.serviceType === 'normal' ? centsToNumber(s.profit) : null,
-        s.otherCosts.length ? s.otherCosts.map((c) => money(c.amount, c.currencyId)).join('; ') : null,
         centsToNumber(s.paid),
         centsToNumber(s.balance),
         statusText(s),
@@ -151,15 +157,8 @@ function SalesHistory() {
     );
   };
 
-  // Totals by currency: amounts in different currencies are never added together.
+  // Totals in the main currency: each sale at its own exchange rate.
   const summary = data?.summary;
-  const list = (pick: (x: NonNullable<typeof summary>[number]) => number) =>
-    (summary ?? []).map((x) => ({ currencyId: x.currencyId, amount: pick(x) }));
-  const listText = (pick: (x: NonNullable<typeof summary>[number]) => number) =>
-    list(pick)
-      .map((a) => money(a.amount, a.currencyId))
-      .join(' · ');
-  const owed = list((x) => x.balance).filter((a) => a.amount !== 0);
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-center gap-2">
@@ -196,32 +195,33 @@ function SalesHistory() {
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <StatCard
           label={t('Sales')}
-          value={summary ? summary.reduce((n, x) => n + x.count, 0) : '—'}
+          value={summary ? summary.count : '—'}
           sub={`${f.date(range.from)} – ${f.date(range.to)}`}
           icon={ReceiptText}
         />
         <StatCard
           label={t('Revenue')}
-          value={summary ? <Amounts amounts={list((x) => x.total)} /> : '—'}
-          sub={summary?.length ? t('{amount} received', { amount: listText((x) => x.paid) }) : undefined}
+          value={summary ? mainMoney(summary.total) : '—'}
+          sub={summary?.count ? t('{amount} received', { amount: mainMoney(summary.paid) }) : undefined}
           tone="green"
           icon={Coins}
         />
         <StatCard
           label={t('Profit (normal services)')}
-          value={summary ? <Amounts amounts={list((x) => x.profit)} /> : '—'}
-          sub={summary?.length ? t('after {amount} of materials', { amount: listText((x) => x.materialCost) }) : undefined}
+          value={summary ? mainMoney(summary.profit) : '—'}
+          sub={summary?.count ? t('after {amount} of materials', { amount: mainMoney(summary.materialCost) }) : undefined}
           tone="sky"
           icon={Wrench}
         />
         <StatCard
           label={t('Still to receive')}
-          value={summary ? <Amounts amounts={owed} /> : '—'}
+          value={summary ? mainMoney(summary.balance) : '—'}
           sub={t('from these sales')}
-          tone={owed.length ? 'red' : 'slate'}
+          tone={summary && summary.balance > 0 ? 'red' : 'slate'}
           icon={Clock}
         />
       </div>
+      <MainCurrencyNote className="-mt-2" />
 
       <div className={cn('card overflow-hidden transition-opacity', loading && data && 'opacity-60')}>
         {error && !data ? (
@@ -255,6 +255,7 @@ function SalesHistory() {
 
 function ServicesCatalog({ onEdit, onNew }: { onEdit: (id: number) => void; onNew: () => void }) {
   const money = useMoney();
+  const mainMoney = useMainMoney();
   const t = useT();
   const f = useFormat();
   const navigate = useNavigate();
@@ -340,9 +341,7 @@ function ServicesCatalog({ onEdit, onNew }: { onEdit: (id: number) => void; onNe
                 </div>
                 <div>
                   <div className="text-xs text-slate-500">{t('This month')}</div>
-                  <div className="font-semibold text-slate-900">
-                    <Amounts amounts={s.monthRevenue} empty={money(0, s.currencyId)} />
-                  </div>
+                  <div className="font-semibold text-slate-900">{mainMoney(s.monthRevenue)}</div>
                 </div>
                 <div>
                   <div className="text-xs text-slate-500">{t('Sales (all time)')}</div>

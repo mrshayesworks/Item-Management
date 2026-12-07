@@ -68,8 +68,9 @@ Then the program shows a welcome screen:
    changes at once.
 2. **Business name:** it is shown at the top left of the window.
 3. **Main currency:** click your currency (for example ₽ RUB or ¥ JPY). Choose if the symbol is
-   before ($100) or after (100 ₽) the number, and if cents are shown. Other currencies can be added
-   later in **Settings & backup → Currencies**: each order, service and sale keeps its own currency.
+   before ($100) or after (100 ₽) the number, and if cents are shown. All totals and reports are in
+   this currency. Other currencies can be added later in **Settings & backup → Currencies**, each
+   with its exchange rate: each order, service and sale keeps its own currency and rate.
 4. **Text size:** choose **Large** or **Extra large** if the text is hard to read.
 5. **How do you want to start?**
    - **Start empty:** for real work.
@@ -206,6 +207,14 @@ data file, so keep your USB copies in a safe place too.
 Your data, your backups, your settings and your language corrections are kept.
 If the new version has to upgrade your data, it first keeps a copy of it as it was: it is in
 **Settings & backup**, in the list of backups, marked **Safety copy**.
+
+**Coming from a version without exchange rates or with 7 payment methods**, the upgrade also:
+- keeps 4 payment methods: **Cash**, **Bank transfer**, **Phone payment** and **Bill / Invoice**.
+  Old payments marked *Card* or *Cheque* become **Bank transfer**, *Mobile payment* becomes
+  **Phone payment** and *Other* becomes **Cash**;
+- gives every record an exchange rate. Records in the main currency get 1. If you used other
+  currencies, the program asks once for their rates after you log in (**Set the exchange
+  rates**). The records made before take that rate.
 
 ---
 

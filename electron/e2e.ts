@@ -149,8 +149,7 @@ const SCRIPT = String.raw`
       await tap(button(d, 'Register and save order'));
       await waitFor(() => !topDialog(), 'dialog closed');
       const m = (await call('materials.list', {}))[0];
-      const one = (list, amount) => list.length === 1 && list[0].amount === amount;
-      expect(m && m.name === 'Car shampoo' && one(m.purchasesTotal, 3500) && one(m.unpaidTotal, 3500) && m.supplierName === 'Ben Clark' && m.supplierCompany === 'Clean Supply Co' && m.currentPrice === 350,
+      expect(m && m.name === 'Car shampoo' && m.purchasesTotal === 3500 && m.unpaidTotal === 3500 && m.supplierName === 'Ben Clark' && m.supplierCompany === 'Clean Supply Co' && m.currentPrice === 350,
         'material/order not saved correctly: ' + JSON.stringify(m));
       // The list of orders shows the seller with the company and the phone number.
       await go('#/materials?tab=orders');
@@ -441,26 +440,30 @@ const SCRIPT = String.raw`
       expect((await shampoo()).stockQty === 0, 'stock should be 0 again');
     });
 
-    await step('several currencies: add RUB, buy a material in rubles, a service in rubles is sold in rubles, a cost in rubles stays apart, analysis by currency', async () => {
+    await step('several currencies with exchange rates: add RUB with its rate, buy and sell in rubles, a cost in rubles converted in a dollar sale, reports in the main currency, make rubles the main currency and back', async () => {
       const t = new Date();
       const today = t.getFullYear() + '-' + String(t.getMonth() + 1).padStart(2, '0') + '-' + String(t.getDate()).padStart(2, '0');
       const month = { from: today.slice(0, 8) + '01', to: today, groupBy: 'day' };
       const usdBefore = (await call('analysis.overview', month)).totals;
-      // Rubles, from the common currencies (no exchange rate to type).
+      // Rubles, from the common currencies: the rate is required; it is typed the other way round (1 USD = 100 RUB).
       await go('#/settings');
       await tap(button(document, 'Add a currency'));
       const cd = await dialogWith('Add a currency');
       await tap(Array.from(cd.querySelectorAll('button')).find((b) => b.textContent.trim() === '₽ RUB'));
       await waitFor(() => cd.querySelector('input[name=code]').value === 'RUB' && cd.textContent.includes('1,234.50 ₽'), 'rubles filled in');
-      expect(!cd.querySelector('input[name=rate]') && !/exchange rate:/i.test(cd.textContent), 'no exchange rate must be asked');
+      await tap(button(cd, 'Add currency'));
+      await waitFor(() => cd.textContent.includes('Enter the exchange rate: the value of 1 RUB in USD.'), 'the rate is required');
+      setValue(cd.querySelector('input[aria-label="Value of 1 USD in RUB"]'), '100');
+      await waitFor(() => cd.querySelector('input[aria-label="Value of 1 RUB in USD"]').value === '0.01', 'the other box is calculated');
       await tap(button(cd, 'Add currency'));
       await waitFor(() => !topDialog(), 'currency added');
       const currencies = await call('currencies.list');
       const usd = currencies.find((c) => c.isDefault);
       const rub = currencies.find((c) => c.code === 'RUB');
-      expect(usd && usd.code === 'USD' && rub && !rub.isDefault, 'currencies: ' + JSON.stringify(currencies));
+      expect(usd && usd.code === 'USD' && rub && !rub.isDefault && rub.rate === 0.01, 'currencies: ' + JSON.stringify(currencies));
+      await waitFor(() => document.body.textContent.includes('1 RUB = 0.01 USD'), 'the rate in the list of currencies');
 
-      // 10 jars of wax bought at 150 ₽: the order, its total and its payment are in rubles.
+      // 10 jars of wax bought at 150 ₽ = $15: the order keeps the rate of rubles.
       await go('#/materials?new=1');
       const md = await dialogWith('Register a material');
       setValue(field(md, 'Material name'), 'Car wax');
@@ -473,16 +476,17 @@ const SCRIPT = String.raw`
       setValue(field(od, 'Quantity'), '10');
       setValue(od.querySelector('select[name=currency]'), String(rub.id));
       setValue(field(od, 'Price per jar'), '150');
-      await waitFor(() => od.textContent.includes('1,500.00 ₽'), 'order total in rubles');
+      await waitFor(() => od.textContent.includes('1,500.00 ₽') && od.textContent.includes('≈ $15.00'), 'order total in rubles and in dollars');
+      await waitFor(() => field(od, 'Exchange rate').value === '0.01', 'the rate of rubles is filled in');
       await tap(button(od, 'Paid in full'));
       await tap(Array.from(od.querySelectorAll('button')).reverse().find((b) => /^Save/.test(b.textContent.trim())));
       await waitFor(() => !topDialog(), 'order saved');
       const order = (await call('purchases.list', { search: 'Car wax' })).rows[0];
-      expect(order && order.currencyId === rub.id && order.total === 150000 && order.status === 'paid', 'order in rubles wrong: ' + JSON.stringify(order));
+      expect(order && order.currencyId === rub.id && order.rate === 0.01 && order.total === 150000 && order.status === 'paid', 'order in rubles wrong: ' + JSON.stringify(order));
       const wax = (await call('materials.list', {})).find((x) => x.name === 'Car wax');
-      expect(wax.currencyId === rub.id && wax.currentPrice === 15000, 'the price of the material should be in rubles: ' + JSON.stringify(wax));
+      expect(wax.currencyId === rub.id && wax.currentPrice === 15000 && wax.purchasesTotal === 1500, 'the wax: price in rubles, total in dollars: ' + JSON.stringify(wax));
 
-      // A new service with the wax as material is priced in rubles, like the wax (no currency to choose).
+      // A new service with the wax as material is priced in rubles, like the wax.
       await go('#/sales?tab=services&new=1');
       const sd = await dialogWith('New service');
       setValue(field(sd, 'Service name'), 'Polish');
@@ -499,16 +503,16 @@ const SCRIPT = String.raw`
       const polish = (await call('services.list', {})).find((x) => x.name === 'Polish');
       expect(polish && polish.currencyId === rub.id && polish.defaultPrice === 50000, 'service in rubles wrong: ' + JSON.stringify(polish));
 
-      // Its sale is in rubles at the usual price; the wax costs 150 ₽.
+      // Its sale is in rubles at the usual price and the rate of rubles; the wax costs 150 ₽.
       await go('#/sales?new=1');
       const d = await dialogWith('New sale');
       await pick(field(d, 'Service'), 'Polish');
       const currencyOf = (dialog) => dialog.querySelector('select[name=currency]').value;
       await waitFor(() => field(d, 'Price per car').value === '500' && currencyOf(d) === String(rub.id), 'price and currency of the service');
-      await waitFor(() => d.textContent.includes('150.00 ₽') && d.textContent.includes('350.00 ₽'), 'cost and profit in rubles');
-      // In dollars the usual price cannot be used (no exchange rate): it is cleared, and comes back in rubles.
+      await waitFor(() => d.textContent.includes('150.00 ₽') && d.textContent.includes('350.00 ₽') && field(d, 'Exchange rate').value === '0.01', 'cost, profit and rate');
+      // In dollars the usual price is converted at the rate ($5), and comes back in rubles.
       setValue(d.querySelector('select[name=currency]'), String(usd.id));
-      await waitFor(() => field(d, 'Price per car').value === '' && d.textContent.includes('Usual price: 500.00 ₽'), 'price cleared in dollars');
+      await waitFor(() => field(d, 'Price per car').value === '5' && !d.textContent.includes('Exchange rate'), 'price converted into dollars');
       setValue(d.querySelector('select[name=currency]'), String(rub.id));
       await waitFor(() => field(d, 'Price per car').value === '500', 'usual price back in rubles');
       setValue(field(d, 'Description'), 'Black SUV');
@@ -517,10 +521,10 @@ const SCRIPT = String.raw`
       await tap(button(d, 'Save sale'));
       await waitFor(() => !topDialog(), 'sale in rubles saved');
       const s = (await call('sales.list', { search: 'Black SUV' })).rows[0];
-      expect(s && s.currencyId === rub.id && s.total === 50000 && s.materialCost === 15000 && s.profit === 35000 && s.paid === 50000 && s.otherCosts.length === 0,
+      expect(s && s.currencyId === rub.id && s.rate === 0.01 && s.total === 50000 && s.materialCost === 15000 && s.profit === 35000 && s.paid === 50000,
         'sale in rubles wrong: ' + JSON.stringify(s));
 
-      // A sale in dollars with the wax bought in rubles: that cost stays in rubles, apart from the profit in dollars.
+      // A sale in dollars with the wax bought in rubles: its cost is converted (150 ₽ = $1.50).
       await go('#/sales?new=1');
       const d2 = await dialogWith('New sale');
       await pick(field(d2, 'Service'), 'Car wash');
@@ -530,24 +534,58 @@ const SCRIPT = String.raw`
       await sleep(150);
       const combos = d2.querySelectorAll('input[role=combobox]');
       await pick(combos[combos.length - 1], 'Car wax');
-      await waitFor(() => d2.textContent.includes('−150.00 ₽') && d2.textContent.includes('no exchange rate'), 'cost in rubles shown apart');
+      await waitFor(() => d2.textContent.includes('≈ $1.50') && d2.textContent.includes('converted into the currency of the sale'), 'cost in rubles converted');
       await tap(button(d2, 'Paid in full'));
       await tap(button(d2, 'Save sale'));
       await waitFor(() => !topDialog(), 'sale in dollars saved');
       const v = (await call('sales.list', { search: 'Waxed van' })).rows[0];
-      expect(v && v.currencyId === usd.id && v.total === 2000 && v.materialCost === 0 && v.profit === 2000 && v.otherCosts.length === 1 && v.otherCosts[0].currencyId === rub.id && v.otherCosts[0].amount === 15000,
-        'sale in dollars with a cost in rubles wrong: ' + JSON.stringify(v));
+      expect(v && v.currencyId === usd.id && v.total === 2000 && v.materialCost === 150 && v.profit === 1850, 'sale in dollars with a cost in rubles wrong: ' + JSON.stringify(v));
 
-      // Analysis: one currency at a time, never added together.
-      const ra = await call('analysis.overview', { ...month, currencyId: rub.id });
-      expect(ra.currencyId === rub.id && ra.totals.revenue === 50000 && ra.totals.materialCost === 30000, 'analysis in rubles: ' + JSON.stringify(ra.totals));
-      const ua = await call('analysis.overview', { ...month, currencyId: usd.id });
-      expect(ua.totals.revenue === usdBefore.revenue + 2000 && ua.totals.materialCost === usdBefore.materialCost && ua.currencies.includes(rub.id),
+      // Reports are in the main currency: the ruble sale counts $5 and its wax $1.50.
+      const ua = await call('analysis.overview', month);
+      expect(ua.totals.revenue === usdBefore.revenue + 2500 && ua.totals.materialCost === usdBefore.materialCost + 300,
         'analysis in dollars: ' + JSON.stringify(ua.totals) + ' before: ' + JSON.stringify(usdBefore));
       await go('#/analysis');
-      const rubTab = await waitFor(() => Array.from(document.querySelectorAll('[role=tab]')).find((b) => b.textContent.trim() === '₽ RUB'), 'currency buttons');
-      await tap(rubTab);
-      await waitFor(() => document.body.textContent.includes('500.00 ₽') && document.body.textContent.includes('300.00 ₽'), 'revenue and material cost in rubles');
+      await waitFor(() => document.body.textContent.includes('Amounts in USD, the main currency.'), 'note about the main currency');
+      expect(!Array.from(document.querySelectorAll('[role=tab]')).some((b) => b.textContent.includes('RUB')), 'no currency buttons any more');
+      await go('#/sales');
+      const listed = await waitFor(() => Array.from(document.querySelectorAll('tbody tr')).find((r) => r.textContent.includes('Black SUV')), 'the ruble sale in the list');
+      expect(listed.textContent.includes('500.00 ₽') && listed.textContent.includes('≈ $5.00'), 'the list shows both amounts: ' + listed.textContent);
+
+      // Rubles become the main currency (1 USD = 100 RUB): the same business, counted in rubles. Then back.
+      const makeMain = async (code, main, rate) => {
+        await go('#/settings');
+        const row = await waitFor(() => Array.from(document.querySelectorAll('li')).find((li) => li.textContent.includes(code) && li.textContent.includes('Make main')), code + ' in the list');
+        await tap(button(row, 'Make main'));
+        const cf = await dialogWith('Make ' + code + ' the main currency?');
+        expect(cf.textContent.includes('1 ' + main + ' = ' + rate + ' ' + code), 'the confirmation shows the rate: ' + cf.textContent);
+        await tap(button(cf, 'Make main currency'));
+        await waitFor(() => !topDialog(), 'main currency changed');
+      };
+      await makeMain('RUB', 'USD', '100');
+      const inRub = await call('currencies.list');
+      expect(inRub[0].code === 'RUB' && inRub[0].rate === 1 && Math.abs(inRub.find((c) => c.code === 'USD').rate - 100) < 1e-9, 'rates after the change: ' + JSON.stringify(inRub));
+      const ra = await call('analysis.overview', month);
+      expect(ra.totals.revenue === ua.totals.revenue * 100 && ra.totals.materialCost === ua.totals.materialCost * 100, 'analysis in rubles: ' + JSON.stringify(ra.totals));
+      await makeMain('USD', 'RUB', '0.01');
+      const back = await call('currencies.list');
+      expect(back[0].code === 'USD' && Math.abs(back.find((c) => c.code === 'RUB').rate - 0.01) < 1e-12, 'rates back: ' + JSON.stringify(back));
+      expect((await call('analysis.overview', month)).totals.revenue === ua.totals.revenue, 'analysis back in dollars');
+    });
+
+    await step('four payment methods: cash, bank transfer, phone payment, bill / invoice', async () => {
+      await go('#/sales?new=1');
+      const d = await dialogWith('New sale');
+      await pick(field(d, 'Service'), 'Car wash');
+      const labels = await waitFor(() => {
+        const found = ['Cash', 'Bank transfer', 'Phone payment', 'Bill / Invoice'].filter((x) => Array.from(d.querySelectorAll('button')).some((b) => b.textContent.trim() === x));
+        return found.length === 4 ? found : null;
+      }, 'the four payment methods');
+      expect(labels.length === 4 && !/\b(Card|Cheque|Mobile payment)\b/.test(d.textContent), 'payment methods: ' + d.textContent.slice(0, 400));
+      await tap(button(d, 'Cancel'));
+      const discard = topDialog();
+      if (discard && discard.textContent.includes('Discard your changes')) await tap(button(discard, 'Discard'));
+      await waitFor(() => !topDialog(), 'sale closed');
     });
 
     await step('receipt of a sale: business phone and address from Settings, no costs, saved as a PDF file, the page leaves the printing mode', async () => {

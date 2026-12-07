@@ -1,6 +1,6 @@
 import { DEFAULT_MATERIAL_CATEGORIES, DEFAULT_UNITS } from '@shared/constants';
 import { todayLocal } from '@shared/dates';
-import { lineTotal, parseMoney, parseQty } from '@shared/money';
+import { lineTotal, parseMoney, parseQty, toMain } from '@shared/money';
 import type { Material, MaterialListItem } from '@shared/types';
 import { PackagePlus, PencilLine } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -11,7 +11,7 @@ import { api } from '@/lib/api';
 import { useCurrencies, useMoney } from '@/lib/currencies';
 import { useQuery } from '@/lib/hooks';
 import { useT } from '@/lib/i18n';
-import { MoneyCurrencyInput } from '../shared/currency';
+import { MoneyCurrencyInput, RateField, useRecordRate } from '../shared/currency';
 import { FormError, PaymentFields, SimilarNames, amountPaidNow, initialPayment, useSubmit, type PaymentState } from '../shared/forms';
 import { ContactPicker } from '../shared/pickers';
 
@@ -61,7 +61,7 @@ const blank = (currencyId: number, name = ''): FormState => ({
 const undef = (v: number | null) => (v === null ? (undefined as unknown as number) : v);
 
 export function MaterialForm({ open, onClose, material, initialName, allowFirstOrder = true, onSaved }: MaterialFormProps) {
-  const { defaultId } = useCurrencies();
+  const { defaultId, rate: currencyRate } = useCurrencies();
   const [form, setForm] = useState<FormState>(() => blank(defaultId));
   const initial = useRef(form);
   const { submit, saving, errors, formError, reset } = useSubmit();
@@ -91,11 +91,15 @@ export function MaterialForm({ open, onClose, material, initialName, allowFirstO
   }, [open, material, initialName]);
 
   const set = (patch: Partial<FormState>) => setForm((f) => ({ ...f, ...patch }));
-  const dirty = JSON.stringify(form) !== JSON.stringify(initial.current);
   const showOrder = !material && allowFirstOrder;
+  // The exchange rate of the first order when it is in another currency than the main one (the currency's rate).
+  const { isMain, rate, setRate } = useRecordRate(form.currencyId, null, `${open}:${material?.id ?? 'new'}`);
+  const dirty =
+    JSON.stringify(form) !== JSON.stringify(initial.current) || (showOrder && form.buyNow && !isMain && rate !== currencyRate(form.currencyId));
   const qty = parseQty(form.quantity);
   const cost = parseMoney(form.unitCost);
   const total = qty !== null && cost !== null ? lineTotal(qty, cost) : 0;
+  const totalInMain = isMain ? null : toMain(total, rate);
   const categoryList = useMemo(() => Array.from(new Set([...(categories ?? []), ...DEFAULT_MATERIAL_CATEGORIES.map((c) => t(c))])), [categories, t]);
   const unitList = useMemo(() => Array.from(new Set([...DEFAULT_UNITS, ...(units ?? [])])), [units]);
 
@@ -123,6 +127,8 @@ export function MaterialForm({ open, onClose, material, initialName, allowFirstO
                       quantity: undef(qty),
                       unitCost: undef(cost),
                       currencyId: form.currencyId,
+                      // No rate for the main currency; an empty rate box lets the server ask for it.
+                      rate: isMain ? undefined : rate ?? 0,
                       paymentMethod: form.pay.method,
                       amountPaid: amountPaidNow(form.pay, total),
                       dueDate: form.pay.mode === 'full' ? null : form.pay.dueDate || null,
@@ -231,9 +237,13 @@ export function MaterialForm({ open, onClose, material, initialName, allowFirstO
                     />
                   </Field>
                 </div>
+                <RateField currencyId={form.currencyId} rate={rate} onChange={setRate} error={errors['fp.rate']} />
                 <div className="flex items-center justify-between rounded-xl bg-brand-50/70 px-4 py-3">
                   <span className="text-sm text-brand-900">{t('Order total')}</span>
-                  <span className="text-lg font-semibold text-brand-900">{money(total, form.currencyId)}</span>
+                  <div className="text-right">
+                    <div className="text-lg font-semibold text-brand-900">{money(total, form.currencyId)}</div>
+                    {!isMain && <div className="text-xs text-slate-500">≈ {totalInMain === null ? '—' : money(totalInMain, defaultId)}</div>}
+                  </div>
                 </div>
                 {errors['fp.supplierId'] && <p className="text-sm text-rose-600">{errors['fp.supplierId']}</p>}
                 <PaymentFields

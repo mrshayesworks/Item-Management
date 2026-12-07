@@ -2,14 +2,13 @@ import { msg } from './i18n';
 
 // Values shared by the main process (database / business rules) and the UI.
 
+// The four ways to pay. Older data is upgraded: card and cheque become bank transfer, mobile payment becomes
+// phone payment, and "other" becomes cash (database version 5).
 export const PAYMENT_METHODS = [
   { value: 'cash', label: msg('Cash') },
-  { value: 'card', label: msg('Card') },
   { value: 'bank', label: msg('Bank transfer') },
+  { value: 'phone', label: msg('Phone payment') },
   { value: 'bill', label: msg('Bill / Invoice') },
-  { value: 'mobile', label: msg('Mobile payment') },
-  { value: 'check', label: msg('Cheque') },
-  { value: 'other', label: msg('Other') },
 ] as const;
 
 export type PaymentMethod = (typeof PAYMENT_METHODS)[number]['value'];

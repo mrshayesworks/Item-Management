@@ -1,5 +1,5 @@
 import { isValidDate, todayLocal } from '@shared/dates';
-import { centsToInput, lineTotal, parseMoney, parseQty, roundQty, sumByCurrency } from '@shared/money';
+import { centsToInput, convertAmount, lineTotal, parseMoney, parseQty, roundQty } from '@shared/money';
 import type { PriceAt, RestockInput, SaleDetail, ServiceMaterial, ServiceOption } from '@shared/types';
 import { AlertTriangle, ChevronDown, ChevronUp, Coins, Info, Plus, ReceiptText, RotateCcw, Trash2, UtensilsCrossed } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -14,7 +14,7 @@ import { currencyLabel, useCurrencies, useMoney } from '@/lib/currencies';
 import { useQuery } from '@/lib/hooks';
 import { useFormat, useT } from '@/lib/i18n';
 import { MaterialPicker } from '../materials/MaterialPicker';
-import { MoneyCurrencyInput } from '../shared/currency';
+import { MoneyCurrencyInput, MoneyMain, RateField, useRecordRate } from '../shared/currency';
 import { FormError, PaymentFields, amountPaidNow, initialPayment, useSubmit, type PaymentState } from '../shared/forms';
 import { ContactPicker, ServicePicker, useMaterialOptions, useServiceOptions } from '../shared/pickers';
 import { RestockDialog, type ShortLine } from './RestockDialog';
@@ -48,7 +48,7 @@ interface SaleFormState {
   lines: Line[] | null;
   /**
    * The currency of the sale: price, discount, total and payments are in it. A new sale takes the currency of
-   * its service; it can be changed (there are no exchange rates: amounts are never converted).
+   * its service; it can be changed. The rate of the sale converts it into the main currency for the totals.
    */
   currencyId: number | null;
   /** The price is the usual price of the service. */
@@ -120,7 +120,7 @@ export function SaleForm({
   defaults?: SaleDefaults;
 }) {
   const money = useMoney();
-  const { defaultId, format, get: getCurrency } = useCurrencies();
+  const { defaultId, format, get: getCurrency, rate: currencyRate } = useCurrencies();
   const t = useT();
   const f = useFormat();
   const [form, setForm] = useState<SaleFormState>(blank());
@@ -141,6 +141,16 @@ export function SaleForm({
   // Price, discount, total and payments are in the currency of the sale.
   const saleCurrency = form.currencyId ?? service?.currencyId ?? defaultId;
   const decimalsOf = (currencyId: number) => format(currencyId).currencyDecimals;
+  // The rate of the sale: the currency's rate today, or the saved sale's own rate while its currency is kept.
+  const savedRate = loadedSale ? { currencyId: loadedSale.currencyId, rate: loadedSale.rate } : null;
+  const { isMain: saleInMain, rate: saleRate, setRate: setSaleRate } = useRecordRate(
+    saleCurrency,
+    savedRate,
+    `${open}:${saleId ?? 'new'}`,
+  );
+  /** The rate a currency starts with in this sale (as useRecordRate chooses it). */
+  const startRate = (currencyId: number) =>
+    currencyId === defaultId ? 1 : savedRate && savedRate.currencyId === currencyId && savedRate.rate ? savedRate.rate : currencyRate(currencyId);
 
   // Open: start a new sale, or load the one being edited.
   useEffect(() => {
@@ -188,25 +198,33 @@ export function SaleForm({
 
   // The usual price of a service, in its own currency.
   const usualPrice = (svc: ServiceOption) => (svc.defaultPrice > 0 ? centsToInput(svc.defaultPrice, decimalsOf(svc.currencyId)) : '');
+  // The usual price in another currency, converted at the rates ('' when a rate is not known).
+  const usualPriceIn = (svc: ServiceOption, currencyId: number, rateOfSale: number | null) => {
+    if (svc.defaultPrice <= 0) return '';
+    if (currencyId === svc.currencyId) return usualPrice(svc);
+    const from = currencyRate(svc.currencyId);
+    return from && rateOfSale ? centsToInput(convertAmount(svc.defaultPrice, from, rateOfSale), decimalsOf(currencyId)) : '';
+  };
 
-  // Choose the currency of the sale. The usual price is only used in the currency of the service: there is no
-  // exchange rate to convert it.
+  // Choose the currency of the sale. A price that comes from the service is converted into it.
   const applyCurrency = (id: number) =>
     setForm((f) => {
       const next = { ...f, currencyId: id };
-      if (service && service.defaultPrice > 0) {
-        if (id === service.currencyId) {
-          if (f.priceFromService || !f.unitPrice.trim()) {
-            next.unitPrice = usualPrice(service);
-            next.priceFromService = true;
-          }
-        } else if (f.priceFromService) {
-          next.unitPrice = '';
-          next.priceFromService = false;
-        }
+      if (service && service.defaultPrice > 0 && (f.priceFromService || !f.unitPrice.trim())) {
+        next.unitPrice = usualPriceIn(service, id, startRate(id));
+        next.priceFromService = !!next.unitPrice;
       }
       return next;
     });
+
+  // A new rate typed for the sale: a price that comes from the service follows it.
+  const changeSaleRate = (rate: number | null) => {
+    setSaleRate(rate);
+    if (service && form.priceFromService && saleCurrency !== service.currencyId) {
+      const unitPrice = usualPriceIn(service, saleCurrency, rate);
+      if (unitPrice) set({ unitPrice });
+    }
+  };
 
   async function chooseService(id: number | null, automatic = false) {
     const svc = services?.find((s) => s.id === id) ?? null;
@@ -301,10 +319,27 @@ export function SaleForm({
   const unitPrice = parseMoney(form.unitPrice) ?? 0;
   const discount = parseMoney(form.discount) ?? 0;
   const total = Math.max(0, lineTotal(qty, unitPrice) - discount);
-  // Only the costs in the currency of the sale are taken from its price; the others are shown apart.
-  const costs = sumByCurrency(lines.map((l) => ({ currencyId: lineCurrency(l), amount: lineTotal(parseQty(l.quantity) ?? 0, costOf(l)) })));
-  const materialCost = costs.find((c) => c.currencyId === saleCurrency)?.amount ?? 0;
-  const otherCosts = costs.filter((c) => c.currencyId !== saleCurrency);
+  // The rates the material lines of the saved sale were made at (an edited sale keeps its costs).
+  const savedLineRates = useMemo(
+    () => new Map((loadedSale?.materials ?? []).map((m) => [`${m.materialId}:${m.currencyId}`, m.rate])),
+    [loadedSale],
+  );
+  /** The rate of a material line, chosen as the program does when saving (lineRate in electron/services/sales.ts). */
+  const lineRateOf = (l: Line, currencyId: number): number | null => {
+    if (currencyId === saleCurrency) return saleRate;
+    if (currencyId === defaultId) return 1;
+    return (l.materialId ? savedLineRates.get(`${l.materialId}:${currencyId}`) : null) || currencyRate(currencyId);
+  };
+  /** A cost in the currency of the sale: bought in another currency, it is converted (null: a rate is missing). */
+  const inSaleCurrency = (cents: number, l: Line, currencyId: number): number | null => {
+    if (currencyId === saleCurrency) return cents;
+    const from = lineRateOf(l, currencyId);
+    return from && saleRate ? convertAmount(cents, from, saleRate) : null;
+  };
+  const lineCosts = lines.map((l) => inSaleCurrency(lineTotal(parseQty(l.quantity) ?? 0, costOf(l)), l, lineCurrency(l)));
+  const materialCost = lineCosts.reduce<number>((sum, c) => sum + (c ?? 0), 0);
+  const rateMissing = lineCosts.some((c) => c === null);
+  const converted = lines.some((l) => lineCurrency(l) !== saleCurrency);
   const profit = total - materialCost;
 
   const { data: hints } = useQuery(
@@ -336,6 +371,7 @@ export function SaleForm({
       reference: form.reference || null,
       notes: form.notes || null,
       currencyId: saleCurrency,
+      rate: saleInMain ? undefined : saleRate ?? 0,
       materials: isRestaurant
         ? []
         : sentLines.map((l) => ({
@@ -367,7 +403,7 @@ export function SaleForm({
   };
 
   const payLater = !isEdit && form.pay.mode !== 'full';
-  // The usual price of the service, when the sale is in another currency (it cannot be converted).
+  // The usual price of the service, when the sale is in another currency.
   const priceHint =
     service && service.defaultPrice > 0 && saleCurrency !== service.currencyId
       ? t('Usual price: {price}', { price: money(service.defaultPrice, service.currencyId) })
@@ -380,6 +416,15 @@ export function SaleForm({
       currencyId={saleCurrency}
       onCurrencyChange={applyCurrency}
       invalid={!!errors.unitPrice}
+    />
+  );
+  const rateField = (
+    <RateField
+      currencyId={saleCurrency}
+      rate={saleRate}
+      onChange={changeSaleRate}
+      error={errors.rate}
+      hint={t('The rate of this sale. Its totals count in the main currency at this rate.')}
     />
   );
   return (
@@ -395,7 +440,8 @@ export function SaleForm({
         <>
           <FormError message={formError} />
           <div className="mr-2 text-right text-sm text-slate-500">
-            {t('Total')} <span className="ml-1 text-lg font-semibold text-slate-900">{money(total, saleCurrency)}</span>
+            {t('Total')}{' '}
+            <MoneyMain cents={total} currencyId={saleCurrency} rate={saleRate} stacked={false} className="ml-1 text-lg font-semibold text-slate-900" />
           </div>
           <CancelButton />
           <Button variant="primary" loading={saving} disabled={!form.serviceId || loading} onClick={() => void save()}>
@@ -471,6 +517,7 @@ export function SaleForm({
                   <MoneyInput value={form.discount} onChange={(d) => set({ discount: d })} invalid={!!errors.discount} currencyId={saleCurrency} />
                 </Field>
               </div>
+              {rateField}
             </>
           )}
 
@@ -508,6 +555,7 @@ export function SaleForm({
                   <MoneyInput value={form.discount} onChange={(d) => set({ discount: d })} invalid={!!errors.discount} currencyId={saleCurrency} />
                 </Field>
               </div>
+              {rateField}
 
               <div className="rounded-2xl border border-slate-200">
                 <div className="flex items-center justify-between gap-3 border-b border-slate-100 px-4 py-3">
@@ -548,6 +596,7 @@ export function SaleForm({
                     const { opt, need, available, short } = stockState(l);
                     const lineCost = lineTotal(need, costOf(l));
                     const costCurrency = lineCurrency(l);
+                    const costInSale = costCurrency === saleCurrency ? null : inSaleCurrency(lineCost, l, costCurrency);
                     const sent = sentLines.indexOf(l);
                     const materialError = sent >= 0 ? errors[`materials.${sent}.materialId`] : undefined;
                     const stockText = opt ? `${f.qty(available)} ${opt.unit}` : '';
@@ -585,8 +634,13 @@ export function SaleForm({
                           title={t('Cost per unit on the sale date, in the currency the material was bought in (you can change it)')}
                           aria-label={t('Cost per unit')}
                         />
-                        <div className="flex h-10 items-center justify-end whitespace-nowrap text-sm font-medium tabular-nums text-slate-700">
+                        <div className="flex min-h-10 flex-col items-end justify-center whitespace-nowrap text-sm font-medium tabular-nums text-slate-700">
                           {money(lineCost, costCurrency)}
+                          {costCurrency !== saleCurrency && (
+                            <span className="text-xs font-normal text-slate-400">
+                              ≈ {costInSale === null ? t('rate not set') : money(costInSale, saleCurrency)}
+                            </span>
+                          )}
                         </div>
                         <IconButton icon={Trash2} label={t('Remove material')} tone="danger" onClick={() => editLines((ls) => ls.filter((x) => x.key !== l.key))} />
                       </div>
@@ -611,34 +665,28 @@ export function SaleForm({
                     </div>
                     <div>
                       <div className="text-slate-500">{t('Material cost')}</div>
-                      <div className="font-semibold text-slate-900">
-                        {(materialCost !== 0 || !otherCosts.length) && <div>{money(materialCost, saleCurrency)}</div>}
-                        {otherCosts.map((c) => (
-                          <div key={c.currencyId}>{money(c.amount, c.currencyId)}</div>
-                        ))}
-                      </div>
+                      <div className="font-semibold text-slate-900">{money(materialCost, saleCurrency)}</div>
                     </div>
                     <div>
                       <div className="text-slate-500">{t('Profit')}</div>
                       <div className={cn('font-semibold', profit < 0 ? 'text-rose-700' : 'text-emerald-700')}>
                         {money(profit, saleCurrency)}
-                        {/* No margin when part of the cost is in another currency: it cannot be taken from the price. */}
-                        {total > 0 && !otherCosts.length && (
-                          <span className="ml-1 font-normal text-slate-500">({Math.round((profit / total) * 100)}%)</span>
-                        )}
-                        {otherCosts.map((c) => (
-                          <div key={c.currencyId} className="text-rose-700">
-                            −{money(c.amount, c.currencyId)}
-                          </div>
-                        ))}
+                        {total > 0 && <span className="ml-1 font-normal text-slate-500">({Math.round((profit / total) * 100)}%)</span>}
                       </div>
                     </div>
                   </div>
-                  {otherCosts.length > 0 && (
-                    <p className="mt-2 flex items-start gap-1.5 text-xs text-slate-500">
+                  {rateMissing ? (
+                    <p className="mt-2 flex items-start gap-1.5 text-xs text-rose-700">
                       <Coins size={14} className="mt-px shrink-0" />
-                      {t('Materials bought in another currency are not taken from the price: there is no exchange rate.')}
+                      {t('A material was bought in a currency whose exchange rate is not set, so its cost is not counted. Set the rate in Settings → Currencies.')}
                     </p>
+                  ) : (
+                    converted && (
+                      <p className="mt-2 flex items-start gap-1.5 text-xs text-slate-500">
+                        <Coins size={14} className="mt-px shrink-0" />
+                        {t('Materials bought in another currency are converted into the currency of the sale at the exchange rates.')}
+                      </p>
+                    )
                   )}
                 </div>
               </div>

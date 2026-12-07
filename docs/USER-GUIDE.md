@@ -107,11 +107,13 @@ see at once whom to call.
 1. Click **New sale** (top left).
 2. Choose the service. The usual price, its currency and the materials are filled in for you.
 3. Change the quantity, the price or the materials if needed. To sell in another currency, choose
-   it next to the price (see [4.5](#45-several-currencies)).
+   it next to the price and check the exchange rate (see [4.5](#45-several-currencies)).
 4. Choose the buyer, or type a new name.
-5. **Has the customer paid?** Choose **Paid in full**, **Paid a part** or **Pay later**.
+5. Choose the payment method: **Cash**, **Bank transfer**, **Phone payment** or **Bill / Invoice**.
+6. **Has the customer paid?** Choose **Paid in full**, **Paid a part** or **Pay later**.
    For "Pay later", write the pay-by date: the program reminds you when it is late.
-6. Click **Save sale**.
+   **Bill / Invoice** chooses "Pay later" for you, with a pay-by date in 14 days.
+7. Click **Save sale**.
 
 Under each material, the program shows how much is **in stock**: what you bought minus what your
 sales used (or your last stock count). A sale cannot use more than you have. For example, if you
@@ -136,8 +138,8 @@ If you enter the same sale twice by mistake, the program asks if it is a double 
 
 1. Click **New sale** and choose your restaurant service.
 2. Write what was sold, for example "Daily sales (cash)", and the amount.
-3. Record card payments as a second sale, for example "Daily sales (card)". Each payment method is
-   then counted.
+3. Record bank transfers and phone payments as separate sales, for example "Daily sales (bank
+   transfer)". Each payment method is then counted.
 
 You do not choose a buyer or materials for restaurant sales.
 
@@ -148,7 +150,8 @@ You do not choose a buyer or materials for restaurant sales.
 1. Click **New material order** (top left).
 2. Choose the material, or type a new name.
 3. Write the quantity and the price per unit, and choose the currency you paid in next to the
-   price. The total is calculated for you.
+   price. The total is calculated for you. For a currency other than the main one, check the
+   exchange rate below the price.
 4. **Used for:** choose your restaurant if the material is food for the restaurant. This makes the
    restaurant food cost correct.
 5. Choose the seller and the payment method.
@@ -166,6 +169,7 @@ They are taken away from (or added to) the gross profit to give the **net profit
 click **Other income / expense**. Choose **Money out (expense)** or **Money in (income)**, the
 amount, the date and a category (rent, salaries, electricity…). If the cost belongs to one
 service, choose it in **For which service?** so it counts in the profit of that service.
+You can choose another currency next to the amount: then check its exchange rate.
 
 **Change or delete one:**
 1. Open **Transactions**. In the list, choose the type **Other income / expenses**.
@@ -177,41 +181,61 @@ profit and loss to see the list for the chosen period.
 
 ### 4.5 Several currencies
 
-You can buy and sell in several currencies, for example rubles and yen. **Each material order,
-service, sale and payment keeps its own currency.** There are **no exchange rates**: the program
-never changes an amount into another currency, and never adds amounts of different currencies
-together.
+You can buy and sell in several currencies, for example dollars, rubles and yen. **Each material
+order, service, sale and payment keeps its own currency and its own exchange rate.** All totals,
+the **Home** screen, **Transactions** and **Analysis** are in **one currency: the main currency**.
+
+**The main currency** is the one you chose on the first start. To use another one, open
+**Settings & backup → Currencies** and click **Make main** next to it. The rates of the other
+currencies are converted for you; nothing else changes.
 
 **Add a currency (once):** open **Settings & backup → Currencies** and click **Add a currency**.
-Click one of the common currencies (₽ RUB, ¥ JPY, $ USD…) or write its code and symbol. You can
-also choose **+ Add a currency…** in any currency list. The **default currency** is chosen first
-in new records; change it with **Make default**.
+Click one of the common currencies (₽ RUB, ¥ JPY, € EUR…) or write its code and symbol.
+**The exchange rate is required:** what 1 unit is worth in the main currency. Fill in either box,
+the other is calculated: for example **1 EUR = 1.08 USD** or **1 USD = 0.925926 EUR**. You can
+also choose **+ Add a currency…** in any currency list.
 
-**How the currency is chosen:**
+**Records in another currency:**
 
-| Record | Its currency |
+| Record | Its currency and rate |
 |---|---|
-| **Material order** | The currency you paid in. The next order of the same material starts in the same currency. |
-| **Service** | The currency of its usual price (when you add a service with materials, the currency of those materials is offered). |
-| **Sale** | The currency of its service. You can choose another one next to the price: then type the price in that currency (the usual price cannot be converted). |
-| **Payment** | Always the currency of its sale or order. |
+| **Material order** | The currency you paid in, at the rate of that currency today. The next order of the same material starts in the same currency. |
+| **Service** | The currency of its usual price. |
+| **Sale** | The currency of its service. You can choose another one next to the price: the usual price is converted at the rates. |
+| **Payment** | A payment of a sale or an order is always in its currency and at its rate. Other income and expenses have their own currency and rate. |
 
-**Example:** you buy wax in rubles (150 ₽ a jar). Your "Polish" service costs 500 ₽. A new sale of
-"Polish" is in rubles: 500 ₽, material cost 150 ₽, profit 350 ₽.
+Next to the price of a record in another currency there is an **Exchange rate** box. It is filled
+in with the rate of the currency today. Change it if you got another rate that day: it is used for
+**this record only**. The form shows the amount in the main currency, for example
+**€50.00 ≈ $54.00**, so you can check the rate.
 
-**Materials bought in another currency:** if a sale in dollars uses wax bought in rubles, the
-wax keeps its cost in rubles. It is shown apart (−150 ₽) and not taken from the profit in dollars.
+**When the rate changes:** change it in **Settings & backup → Currencies** (pencil button). New
+records take the new rate. **Records made before keep the rate they were made at**, so old totals
+do not move.
 
-**Totals and reports by currency:**
-- Lists show every line in its own currency. Totals at the top show one line per currency.
-- **Home**, **Transactions** and **Analysis** show each currency separately. When you use more
-  than one currency, click the currency buttons at the top of a report to switch (for example
-  **$ USD** / **₽ RUB**).
-- In **Analysis**, the profit in rubles is: sales in rubles − materials bought in rubles.
-- **Export to Excel** has a **Currency** column.
+**Example:** your main currency is the dollar and 1 RUB = 0.01 USD. You buy wax for 150 ₽: the
+order counts as $1.50. A sale of 500 ₽ counts as $5.00 in the totals.
 
-**Change the currency of a record:** open it and choose another currency. Its payments change
-with it (the numbers stay the same). Use this to correct a mistake.
+**Materials bought in another currency:** if a sale in dollars uses wax bought in rubles, the wax
+cost is converted into dollars with the rate of the ruble when you record the sale (150 ₽ → $1.50),
+so the profit of the sale is complete.
+
+**What you see:**
+- Lists show each record in its own currency, and its value in the main currency below it:
+  **500.00 ₽ ≈ $5.00**.
+- Totals at the top of lists, the **Home** screen, **Transactions** and **Analysis** are in the
+  main currency. A note under the title says so when you use more than one currency.
+- **Export to Excel** has the columns **Currency**, **Exchange rate** and the amount in the main
+  currency.
+
+**Change the currency of a record:** open it and choose another currency. Its rate becomes the rate
+of that currency (change it if needed), and its payments change with it. Use this to correct a
+mistake.
+
+**After the update from the version without exchange rates:** if you used other currencies, the
+program asks once for their rates after you log in (**Set the exchange rates**). The records made
+before take that rate. Until a rate is set, records in that currency show "rate not set" and are
+left out of the totals. You can also set the rates later in **Settings & backup → Currencies**.
 
 ### 4.6 Receipts: print or save as PDF
 
@@ -277,8 +301,8 @@ Count on the same day every week or every month.
 
 1. Open **Analysis**.
 2. At the top, choose the period (this month, last month, this year…) and **Day**, **Week**,
-   **Month** or **Year**. If you use several currencies, choose the currency too: each currency
-   has its own report.
+   **Month** or **Year**. All amounts are in the main currency: records in other currencies are
+   converted at their own exchange rate.
 3. Choose a tab:
    - **Overview:** money earned and spent for the whole business.
    - **By service:** the profit of each service.
@@ -315,7 +339,8 @@ Click **Table** above any chart to see the exact numbers.
 ## 10. Excel and printing
 
 - Click **Export to Excel** above a list and choose where to save the file. It opens in Excel.
-  Each line keeps its currency in the **Currency** column.
+  Each line keeps its currency in the **Currency** column, with its **Exchange rate** and the
+  amount in the main currency.
 - The receipt of every sale can be printed or saved as PDF: see [4.6](#46-receipts-print-or-save-as-pdf).
 - The guide inside the program (**Help & guide**) has the buttons **Print** and **Save as PDF**.
 
@@ -348,5 +373,7 @@ Click **Table** above any chart to see the exact numbers.
 | **Stock count** | Counting what is left in the kitchen or the store room. |
 | **Backup** | A copy of all your data, to bring it back if something goes wrong. |
 | **Currency** | The money of a record (dollars, rubles, yen…). Each order, service, sale and payment keeps its own. |
-| **Default currency** | The currency chosen first in new records. Change it in Settings & backup → Currencies. |
+| **Main currency** | The currency of all totals and reports, and the one chosen first in new records. Change it with **Make main** in Settings & backup → Currencies. |
+| **Exchange rate** | What 1 unit of a currency is worth in the main currency, for example 1 EUR = 1.08 USD. Each record keeps the rate it was made at. |
+| **Payment method** | How the money was paid: Cash, Bank transfer, Phone payment or Bill / Invoice. |
 | **Receipt** | The paper (or PDF file) for the customer: what was sold, the total and what was paid. |

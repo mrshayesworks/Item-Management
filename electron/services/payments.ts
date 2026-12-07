@@ -16,7 +16,7 @@ import type {
 import type { AppDatabase } from '../db/database';
 import { currentLocale } from '../translate';
 import { AppError, Validator, Where, isOverdue, msg, nowIso, paging, requireRow, today, tr } from './common';
-import { defaultCurrencyId, moneyIn, sortAmounts, validCurrency } from './currencies';
+import { inMain, moneyIn, validCurrency, validRate } from './currencies';
 import { PAYMENT_COLUMNS } from './purchases';
 import { validatePeriod } from './period';
 
@@ -31,7 +31,7 @@ LEFT JOIN services sv ON sv.id = COALESCE(s.service_id, pu.service_id, p.service
 const LEDGER_SELECT = `
 SELECT p.id, p.direction,
   CASE WHEN p.sale_id IS NOT NULL THEN 'sale' WHEN p.purchase_id IS NOT NULL THEN 'purchase' ELSE 'other' END AS kind,
-  p.payment_date AS paymentDate, p.amount, p.currency_id AS currencyId, p.method, p.sale_id AS saleId, p.purchase_id AS purchaseId,
+  p.payment_date AS paymentDate, p.amount, p.currency_id AS currencyId, p.rate, p.method, p.sale_id AS saleId, p.purchase_id AS purchaseId,
   c.id AS contactId, c.name AS contactName, c.company AS contactCompany, sv.id AS serviceId, sv.name AS serviceName, sv.type AS serviceType,
   p.category, p.note, p.created_at AS createdAt,
   s.description AS saleDescription, m.name AS materialName, m.unit AS materialUnit, pu.quantity AS purchaseQty
@@ -74,18 +74,15 @@ function ledgerWhere(q: LedgerQuery): Where {
 
 export function listLedger(db: AppDatabase, q: LedgerQuery = {}): LedgerList {
   const where = ledgerWhere(q);
-  const totals = sortAmounts(
-    db,
-    db
-      .all<{ currencyId: number; count: number; moneyIn: number; moneyOut: number }>(
-        `SELECT p.currency_id AS currencyId, COUNT(*) AS count,
-           SUM(CASE WHEN p.direction = 'in' THEN p.amount ELSE 0 END) AS moneyIn,
-           SUM(CASE WHEN p.direction = 'out' THEN p.amount ELSE 0 END) AS moneyOut
-         ${LEDGER_FROM} ${where} GROUP BY p.currency_id`,
-        where.params,
-      )
-      .map((r) => ({ ...r, net: r.moneyIn - r.moneyOut })),
-  );
+  // Totals in the main currency: each payment at its own rate.
+  const sums = db.get<{ count: number; moneyIn: number; moneyOut: number }>(
+    `SELECT COUNT(*) AS count,
+       COALESCE(SUM(CASE WHEN p.direction = 'in' THEN ${inMain('p.amount', 'p.rate')} ELSE 0 END), 0) AS moneyIn,
+       COALESCE(SUM(CASE WHEN p.direction = 'out' THEN ${inMain('p.amount', 'p.rate')} ELSE 0 END), 0) AS moneyOut
+     ${LEDGER_FROM} ${where}`,
+    where.params,
+  ) ?? { count: 0, moneyIn: 0, moneyOut: 0 };
+  const totals = { ...sums, net: sums.moneyIn - sums.moneyOut };
   const { limit, offset, page, pageSize } = paging(q);
   const rows = db
     .all<LedgerRow>(`${LEDGER_SELECT} ${where} ORDER BY p.payment_date DESC, p.id DESC LIMIT ? OFFSET ?`, [
@@ -94,7 +91,7 @@ export function listLedger(db: AppDatabase, q: LedgerQuery = {}): LedgerList {
       offset,
     ])
     .map(mapLedger);
-  return { rows, total: totals.reduce((n, r) => n + r.count, 0), page, pageSize, totals };
+  return { rows, total: totals.count, page, pageSize, totals };
 }
 
 function readPayment(db: AppDatabase, id: number): Payment {
@@ -105,13 +102,14 @@ interface BillRow {
   total: number;
   paid: number;
   currencyId: number;
+  rate: number | null;
 }
 
 function billBalance(db: AppDatabase, kind: 'sale' | 'purchase', id: number): BillRow {
   const row =
     kind === 'sale'
-      ? db.get<BillRow>('SELECT total, paid, currency_id AS currencyId FROM sales_v WHERE id = ?', [id])
-      : db.get<BillRow>('SELECT total, paid, currency_id AS currencyId FROM purchases_v WHERE id = ?', [id]);
+      ? db.get<BillRow>('SELECT total, paid, currency_id AS currencyId, rate FROM sales_v WHERE id = ?', [id])
+      : db.get<BillRow>('SELECT total, paid, currency_id AS currencyId, rate FROM purchases_v WHERE id = ?', [id]);
   return requireRow(row, kind === 'sale' ? msg('This sale') : msg('This material order'));
 }
 
@@ -131,12 +129,14 @@ function validatePayment(db: AppDatabase, input: PaymentInput, existing: Payment
   let serviceId: number | null = null;
   let category: string | null = null;
   let currencyId: number;
+  let rate: number | null;
 
   if (saleId || purchaseId) {
-    // A payment of a sale or an order is in its currency.
+    // A payment of a sale or an order is in its currency, at its rate.
     direction = saleId ? 'in' : 'out';
     const bill = billBalance(db, saleId ? 'sale' : 'purchase', (saleId ?? purchaseId) as number);
     currencyId = bill.currencyId;
+    rate = bill.rate;
     const remaining = bill.total - bill.paid + (existing ? existing.amount : 0);
     if (v.ok && remaining <= 0) {
       v.fail('amount', tr('This bill is already fully paid.'));
@@ -146,27 +146,29 @@ function validatePayment(db: AppDatabase, input: PaymentInput, existing: Payment
   } else {
     direction = v.oneOf<Direction>('direction', existing?.direction ?? input.direction, ['in', 'out'], msg('Type'));
     currencyId = validCurrency(db, v, 'currencyId', input.currencyId, existing?.currencyId);
+    rate = validRate(db, v, 'rate', input.rate, currencyId, existing?.currencyId === currencyId ? existing.rate : null);
     contactId = v.ref(db, 'contactId', input.contactId, 'contacts', { label: 'Contact' });
     serviceId = v.ref(db, 'serviceId', input.serviceId, 'services', { label: 'Service' });
     category = v.text('category', input.category, { label: 'Category', max: 60 });
     if (!category && !note) v.fail('category', tr('Please choose a category or write a note so you know what this was.'));
   }
   v.check();
-  return { paymentDate, amount, currencyId, method, note, saleId, purchaseId, direction, contactId, serviceId, category };
+  return { paymentDate, amount, currencyId, rate, method, note, saleId, purchaseId, direction, contactId, serviceId, category };
 }
 
 export function createPayment(db: AppDatabase, input: PaymentInput): Payment {
   const p = validatePayment(db, input, null);
   const id = db.transaction(() => {
     const newId = db.run(
-      `INSERT INTO payments (direction, payment_date, amount, currency_id, method, sale_id, purchase_id, contact_id, service_id, category,
-         note, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO payments (direction, payment_date, amount, currency_id, rate, method, sale_id, purchase_id, contact_id, service_id,
+         category, note, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         p.direction,
         p.paymentDate,
         p.amount,
         p.currencyId,
+        p.rate,
         p.method,
         p.saleId,
         p.purchaseId,
@@ -187,9 +189,10 @@ export function updatePayment(db: AppDatabase, id: number, input: PaymentInput):
   const p = validatePayment(db, input, existing);
   db.transaction(() => {
     db.run(
-      `UPDATE payments SET payment_date = ?, amount = ?, currency_id = ?, method = ?, contact_id = ?, service_id = ?, category = ?, note = ?
+      `UPDATE payments SET payment_date = ?, amount = ?, currency_id = ?, rate = ?, method = ?, contact_id = ?, service_id = ?, category = ?,
+         note = ?
        WHERE id = ?`,
-      [p.paymentDate, p.amount, p.currencyId, p.method, p.contactId, p.serviceId, p.category, p.note, id],
+      [p.paymentDate, p.amount, p.currencyId, p.rate, p.method, p.contactId, p.serviceId, p.category, p.note, id],
     );
   });
   return readPayment(db, id);
@@ -205,110 +208,76 @@ export function deletePayment(db: AppDatabase, id: number): void {
 // ---------------------------------------------------------------- summaries
 
 export interface Outstanding {
-  currencyId: number;
   receivable: number;
   overdueReceivable: number;
   payable: number;
   overduePayable: number;
 }
 
-/** What customers still owe and what is still owed to sellers, by currency, and the number of overdue bills. */
-export function outstandingTotals(db: AppDatabase, todayDate = today()): { byCurrency: Outstanding[]; overdueCount: number } {
-  const rows = db.all<{ kind: 'sale' | 'purchase'; currencyId: number; balance: number; overdue: number; overdueCount: number }>(
-    `SELECT 'sale' AS kind, currency_id AS currencyId, SUM(total - paid) AS balance,
-       SUM(CASE WHEN due_date IS NOT NULL AND due_date < ? THEN total - paid ELSE 0 END) AS overdue,
-       SUM(CASE WHEN due_date IS NOT NULL AND due_date < ? THEN 1 ELSE 0 END) AS overdueCount
-     FROM sales_v WHERE total - paid > 0 GROUP BY currency_id
-     UNION ALL
-     SELECT 'purchase' AS kind, currency_id AS currencyId, SUM(total - paid) AS balance,
-       SUM(CASE WHEN due_date IS NOT NULL AND due_date < ? THEN total - paid ELSE 0 END) AS overdue,
-       SUM(CASE WHEN due_date IS NOT NULL AND due_date < ? THEN 1 ELSE 0 END) AS overdueCount
-     FROM purchases_v WHERE total - paid > 0 GROUP BY currency_id`,
-    [todayDate, todayDate, todayDate, todayDate],
-  );
-  const map = new Map<number, Outstanding>();
-  for (const r of rows) {
-    let o = map.get(r.currencyId);
-    if (!o) map.set(r.currencyId, (o = { currencyId: r.currencyId, receivable: 0, overdueReceivable: 0, payable: 0, overduePayable: 0 }));
-    if (r.kind === 'sale') {
-      o.receivable += r.balance;
-      o.overdueReceivable += r.overdue;
-    } else {
-      o.payable += r.balance;
-      o.overduePayable += r.overdue;
-    }
-  }
-  return { byCurrency: sortAmounts(db, Array.from(map.values())), overdueCount: rows.reduce((n, r) => n + r.overdueCount, 0) };
-}
-
 /**
- * The currencies that have records in a period (sales, orders or payments) or open bills, the default currency
- * first: the currencies a report can be shown in.
+ * What customers still owe and what is still owed to sellers, in the main currency (each bill at its own rate),
+ * and the number of overdue bills.
  */
-export function reportCurrencies(db: AppDatabase, from: string, to: string): number[] {
-  const rows = db.all<{ currencyId: number }>(
-    `SELECT currency_id AS currencyId FROM sales WHERE sale_date >= ? AND sale_date <= ?
-     UNION SELECT currency_id FROM purchases WHERE order_date >= ? AND order_date <= ?
-     UNION SELECT currency_id FROM payments WHERE payment_date >= ? AND payment_date <= ?
-     UNION SELECT currency_id FROM sales_v WHERE total - paid > 0
-     UNION SELECT currency_id FROM purchases_v WHERE total - paid > 0`,
-    [from, to, from, to, from, to],
-  );
-  const ids = new Set([defaultCurrencyId(db), ...rows.map((r) => r.currencyId).filter((id) => id !== null)]);
-  return sortAmounts(db, Array.from(ids, (currencyId) => ({ currencyId }))).map((r) => r.currencyId);
+export function outstandingTotals(db: AppDatabase, todayDate = today()): Outstanding & { overdueCount: number } {
+  const part = (view: string) => `
+     SELECT COALESCE(SUM(${inMain('total - paid', 'rate')}), 0) AS balance,
+       COALESCE(SUM(CASE WHEN due_date IS NOT NULL AND due_date < ? THEN ${inMain('total - paid', 'rate')} ELSE 0 END), 0) AS overdue,
+       COALESCE(SUM(CASE WHEN due_date IS NOT NULL AND due_date < ? THEN 1 ELSE 0 END), 0) AS overdueCount
+     FROM ${view} WHERE total - paid > 0`;
+  const sales = db.get<{ balance: number; overdue: number; overdueCount: number }>(part('sales_v'), [todayDate, todayDate]);
+  const orders = db.get<{ balance: number; overdue: number; overdueCount: number }>(part('purchases_v'), [todayDate, todayDate]);
+  return {
+    receivable: sales?.balance ?? 0,
+    overdueReceivable: sales?.overdue ?? 0,
+    payable: orders?.balance ?? 0,
+    overduePayable: orders?.overdue ?? 0,
+    overdueCount: (sales?.overdueCount ?? 0) + (orders?.overdueCount ?? 0),
+  };
 }
 
-/** The currency a report is shown in: the one asked for, else the default currency. */
-export function reportCurrency(db: AppDatabase, currencyId: unknown): number {
-  return typeof currencyId === 'number' && Number.isInteger(currencyId) && db.value('SELECT 1 FROM currencies WHERE id = ?', [currencyId])
-    ? currencyId
-    : defaultCurrencyId(db);
+/** SQL for a payment amount in the main currency, in or out. */
+function moneyInOut(direction: 'in' | 'out', alias = ''): string {
+  return `COALESCE(SUM(CASE WHEN ${alias}direction = '${direction}' THEN ${inMain(`${alias}amount`, `${alias}rate`)} ELSE 0 END), 0)`;
 }
 
 export function cashflowSummary(db: AppDatabase, query: PeriodQuery): CashflowSummary {
   const { from, to, groupBy } = validatePeriod(query);
-  // One currency at a time (no exchange rates).
-  const currencyId = reportCurrency(db, query.currencyId);
-  const range = [from, to, currencyId];
+  // In the main currency: every payment at its own rate.
+  const range = [from, to];
+  const amount = inMain('amount', 'rate');
   const totals = db.get<CashflowSummary['totals']>(
-    `SELECT
-       COALESCE(SUM(CASE WHEN direction = 'in' THEN amount ELSE 0 END), 0) AS moneyIn,
-       COALESCE(SUM(CASE WHEN direction = 'out' THEN amount ELSE 0 END), 0) AS moneyOut,
-       0 AS net,
-       COALESCE(SUM(CASE WHEN sale_id IS NOT NULL THEN amount ELSE 0 END), 0) AS salesIn,
-       COALESCE(SUM(CASE WHEN purchase_id IS NOT NULL THEN amount ELSE 0 END), 0) AS purchasesOut,
-       COALESCE(SUM(CASE WHEN sale_id IS NULL AND purchase_id IS NULL AND direction = 'in' THEN amount ELSE 0 END), 0) AS otherIn,
-       COALESCE(SUM(CASE WHEN sale_id IS NULL AND purchase_id IS NULL AND direction = 'out' THEN amount ELSE 0 END), 0) AS otherOut
-     FROM payments WHERE payment_date >= ? AND payment_date <= ? AND currency_id = ?`,
+    `SELECT ${moneyInOut('in')} AS moneyIn, ${moneyInOut('out')} AS moneyOut, 0 AS net,
+       COALESCE(SUM(CASE WHEN sale_id IS NOT NULL THEN ${amount} ELSE 0 END), 0) AS salesIn,
+       COALESCE(SUM(CASE WHEN purchase_id IS NOT NULL THEN ${amount} ELSE 0 END), 0) AS purchasesOut,
+       COALESCE(SUM(CASE WHEN sale_id IS NULL AND purchase_id IS NULL AND direction = 'in' THEN ${amount} ELSE 0 END), 0) AS otherIn,
+       COALESCE(SUM(CASE WHEN sale_id IS NULL AND purchase_id IS NULL AND direction = 'out' THEN ${amount} ELSE 0 END), 0) AS otherOut
+     FROM payments WHERE payment_date >= ? AND payment_date <= ?`,
     range,
   ) as CashflowSummary['totals'];
   totals.net = totals.moneyIn - totals.moneyOut;
 
   const byMethod = db.all<{ method: PaymentMethod; moneyIn: number; moneyOut: number }>(
-    `SELECT method,
-       COALESCE(SUM(CASE WHEN direction = 'in' THEN amount ELSE 0 END), 0) AS moneyIn,
-       COALESCE(SUM(CASE WHEN direction = 'out' THEN amount ELSE 0 END), 0) AS moneyOut
-     FROM payments WHERE payment_date >= ? AND payment_date <= ? AND currency_id = ? GROUP BY method ORDER BY SUM(amount) DESC`,
+    `SELECT method, ${moneyInOut('in')} AS moneyIn, ${moneyInOut('out')} AS moneyOut
+     FROM payments WHERE payment_date >= ? AND payment_date <= ? GROUP BY method ORDER BY SUM(${amount}) DESC`,
     range,
   );
 
   const byService = db
     .all<{ serviceId: number | null; serviceName: string | null; serviceType: ServiceType | null; moneyIn: number; moneyOut: number }>(
       `SELECT sv.id AS serviceId, sv.name AS serviceName, sv.type AS serviceType,
-         COALESCE(SUM(CASE WHEN p.direction = 'in' THEN p.amount ELSE 0 END), 0) AS moneyIn,
-         COALESCE(SUM(CASE WHEN p.direction = 'out' THEN p.amount ELSE 0 END), 0) AS moneyOut
+         ${moneyInOut('in', 'p.')} AS moneyIn, ${moneyInOut('out', 'p.')} AS moneyOut
        ${LEDGER_FROM}
-       WHERE p.payment_date >= ? AND p.payment_date <= ? AND p.currency_id = ?
-       GROUP BY sv.id ORDER BY (sv.id IS NULL), SUM(p.amount) DESC`,
+       WHERE p.payment_date >= ? AND p.payment_date <= ?
+       GROUP BY sv.id ORDER BY (sv.id IS NULL), SUM(${inMain('p.amount', 'p.rate')}) DESC`,
       range,
     )
     .map((r) => ({ ...r, serviceName: r.serviceName ?? tr('Not linked to a service') }));
 
   const byCategory = db
     .all<{ category: string | null; direction: Direction; amount: number }>(
-      `SELECT category, direction, SUM(amount) AS amount FROM payments
-       WHERE sale_id IS NULL AND purchase_id IS NULL AND payment_date >= ? AND payment_date <= ? AND currency_id = ?
-       GROUP BY category, direction ORDER BY SUM(amount) DESC`,
+      `SELECT category, direction, COALESCE(SUM(${amount}), 0) AS amount FROM payments
+       WHERE sale_id IS NULL AND purchase_id IS NULL AND payment_date >= ? AND payment_date <= ?
+       GROUP BY category, direction ORDER BY SUM(${amount}) DESC`,
       range,
     )
     .map((r) => ({ ...r, category: r.category ?? (r.direction === 'in' ? tr('Other income') : tr('Other expense')) }));
@@ -316,10 +285,8 @@ export function cashflowSummary(db: AppDatabase, query: PeriodQuery): CashflowSu
   const keys = bucketKeys(from, to, groupBy);
   const buckets = new Map(keys.map((k) => [k, { moneyIn: 0, moneyOut: 0 }]));
   const daily = db.all<{ d: string; moneyIn: number; moneyOut: number }>(
-    `SELECT payment_date AS d,
-       SUM(CASE WHEN direction = 'in' THEN amount ELSE 0 END) AS moneyIn,
-       SUM(CASE WHEN direction = 'out' THEN amount ELSE 0 END) AS moneyOut
-     FROM payments WHERE payment_date >= ? AND payment_date <= ? AND currency_id = ? GROUP BY payment_date`,
+    `SELECT payment_date AS d, ${moneyInOut('in')} AS moneyIn, ${moneyInOut('out')} AS moneyOut
+     FROM payments WHERE payment_date >= ? AND payment_date <= ? GROUP BY payment_date`,
     range,
   );
   for (const row of daily) {
@@ -334,19 +301,17 @@ export function cashflowSummary(db: AppDatabase, query: PeriodQuery): CashflowSu
     return { key, label: bucketLabel(key, groupBy), moneyIn: b.moneyIn, moneyOut: b.moneyOut, net: b.moneyIn - b.moneyOut };
   });
 
-  const o = outstandingTotals(db).byCurrency.find((x) => x.currencyId === currencyId);
+  const o = outstandingTotals(db);
   return {
-    currencyId,
-    currencies: reportCurrencies(db, from, to),
     totals,
     byMethod,
     byService,
     byCategory,
     series,
-    receivable: o?.receivable ?? 0,
-    payable: o?.payable ?? 0,
-    overdueReceivable: o?.overdueReceivable ?? 0,
-    overduePayable: o?.overduePayable ?? 0,
+    receivable: o.receivable,
+    payable: o.payable,
+    overdueReceivable: o.overdueReceivable,
+    overduePayable: o.overduePayable,
   };
 }
 
@@ -356,7 +321,7 @@ export function openBills(db: AppDatabase): OpenBills {
     .all<Omit<OpenBill, 'overdue' | 'balance' | 'kind'> & { saleDescription: string | null }>(
       `SELECT s.id, s.sale_date AS date, s.due_date AS dueDate, sv.name AS serviceName, s.description AS saleDescription,
          b.id AS contactId, b.name AS contactName, b.company AS contactCompany, b.phone AS contactPhone, s.total, s.paid,
-         s.currency_id AS currencyId, '' AS description
+         s.currency_id AS currencyId, s.rate, '' AS description
        FROM sales_v s JOIN services sv ON sv.id = s.service_id LEFT JOIN contacts b ON b.id = s.buyer_id
        WHERE s.total - s.paid > 0
        ORDER BY COALESCE(s.due_date, s.sale_date), s.id`,
@@ -375,7 +340,7 @@ export function openBills(db: AppDatabase): OpenBills {
     .all<Omit<OpenBill, 'overdue' | 'balance' | 'kind'> & { materialName: string; unit: string; quantity: number }>(
       `SELECT p.id, p.order_date AS date, p.due_date AS dueDate, sv.name AS serviceName, m.name AS materialName, m.unit,
          p.quantity, c.id AS contactId, c.name AS contactName, c.company AS contactCompany, c.phone AS contactPhone, p.total, p.paid,
-         p.currency_id AS currencyId, '' AS description
+         p.currency_id AS currencyId, p.rate, '' AS description
        FROM purchases_v p JOIN materials m ON m.id = p.material_id
        LEFT JOIN contacts c ON c.id = p.supplier_id LEFT JOIN services sv ON sv.id = p.service_id
        WHERE p.total - p.paid > 0

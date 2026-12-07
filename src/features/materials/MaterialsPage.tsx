@@ -1,5 +1,5 @@
-import { sumByCurrency } from '@shared/money';
-import type { CurrencyAmount, MaterialListItem, MoneySummary, StatusFilter } from '@shared/types';
+import { toMain } from '@shared/money';
+import type { MaterialListItem, StatusFilter } from '@shared/types';
 import {
   ArrowDownRight,
   ArrowUpRight,
@@ -23,13 +23,13 @@ import { EmptyState, ErrorState, LoadingBlock, useConfirm, useToast } from '@/co
 import { Select } from '@/components/ui/Form';
 import { api, errorMessage } from '@/lib/api';
 import { cn } from '@/lib/cn';
-import { useCurrencies, useMoney } from '@/lib/currencies';
+import { useCurrencies, useMainMoney, useMoney } from '@/lib/currencies';
 import { useDebounced, useNewParam, useQuery, useSessionState, useTab } from '@/lib/hooks';
 import { useFormat, useT } from '@/lib/i18n';
 import { useActions } from '../actions/ActionsProvider';
 import { useServiceOptions } from '../shared/pickers';
 import { ContactCell } from '../shared/contact';
-import { Amounts } from '../shared/currency';
+import { MainCurrencyNote, MoneyMain } from '../shared/currency';
 import { PurchasesTable, centsToNumber, useCsvExport } from '../shared/tables';
 
 /** Non-breaking spaces inside a date, so a small grey line can wrap before the date but not inside it. */
@@ -91,7 +91,7 @@ export function MaterialsPage() {
   );
 }
 
-/** The change from the previous price (pass previous = null when it is in another currency: no exchange rates). */
+/** The change from the previous price (pass previous = null when it is in another currency: prices keep no rate). */
 function PriceTrend({ current, previous }: { current: number | null; previous: number | null }) {
   const t = useT();
   const f = useFormat();
@@ -111,7 +111,8 @@ function PriceTrend({ current, previous }: { current: number | null; previous: n
 
 function MaterialsList({ onEdit, onNew }: { onEdit: (m: MaterialListItem) => void; onNew: () => void }) {
   const money = useMoney();
-  const { list, get, defaultId } = useCurrencies();
+  const mainMoney = useMainMoney();
+  const { get, main } = useCurrencies();
   const t = useT();
   const f = useFormat();
   const navigate = useNavigate();
@@ -130,43 +131,36 @@ function MaterialsList({ onEdit, onNew }: { onEdit: (m: MaterialListItem) => voi
   const { data: categories } = useQuery(() => api('materials.categories'), []);
   const { data: services } = useServiceOptions();
 
-  // Totals by currency (the default currency first): amounts in different currencies are never added together.
-  const totals = useMemo(() => {
-    const sum = (pick: (m: MaterialListItem) => CurrencyAmount[]) => {
-      const sums = sumByCurrency((data ?? []).flatMap(pick));
-      return list.flatMap((c) => sums.filter((s) => s.currencyId === c.id));
-    };
-    return { count: data?.length ?? 0, unpaid: sum((m) => m.unpaidTotal), bought: sum((m) => m.purchasesTotal) };
-  }, [data, list]);
+  // Totals in the main currency (each order at its own exchange rate).
+  const totals = useMemo(
+    () => ({
+      count: data?.length ?? 0,
+      unpaid: (data ?? []).reduce((sum, m) => sum + m.unpaidTotal, 0),
+      bought: (data ?? []).reduce((sum, m) => sum + m.purchasesTotal, 0),
+    }),
+    [data],
+  );
 
-  // One row per material and currency: the price, and what was bought and is still unpaid in that currency.
-  // Quantities are written on the first row only (they are not split by currency).
+  // One row per material: the price in its currency; what was bought and is still unpaid in the main currency.
   const exportRows = () =>
-    (data ?? []).flatMap((m) => {
-      const priceCurrency = m.currentPrice !== null ? m.currencyId : null;
-      const ids = Array.from(
-        new Set([...(priceCurrency ? [priceCurrency] : []), ...m.purchasesTotal.map((a) => a.currencyId), ...m.unpaidTotal.map((a) => a.currencyId)]),
-      );
-      const amountIn = (amounts: CurrencyAmount[], id: number) => centsToNumber(amounts.find((a) => a.currencyId === id)?.amount ?? 0);
-      return (ids.length ? ids : [defaultId]).map((id, i) => [
-        m.name,
-        m.category,
-        m.unit,
-        get(id)?.code ?? '',
-        m.currentPrice !== null && id === priceCurrency ? centsToNumber(m.currentPrice) : null,
-        m.currentPrice !== null && id === priceCurrency ? m.priceDate : null,
-        i === 0 ? m.stockQty : null,
-        i === 0 ? m.purchasedQty : null,
-        i === 0 ? m.usedQty : null,
-        amountIn(m.purchasesTotal, id),
-        amountIn(m.unpaidTotal, id),
-        m.supplierName,
-        m.supplierCompany,
-        m.supplierPhone,
-        m.serviceName,
-        m.lastOrderDate,
-      ]);
-    });
+    (data ?? []).map((m) => [
+      m.name,
+      m.category,
+      m.unit,
+      m.currentPrice !== null ? get(m.currencyId)?.code ?? '' : null,
+      m.currentPrice !== null ? centsToNumber(m.currentPrice) : null,
+      m.currentPrice !== null ? m.priceDate : null,
+      m.stockQty,
+      m.purchasedQty,
+      m.usedQty,
+      centsToNumber(m.purchasesTotal),
+      centsToNumber(m.unpaidTotal),
+      m.supplierName,
+      m.supplierCompany,
+      m.supplierPhone,
+      m.serviceName,
+      m.lastOrderDate,
+    ]);
 
   const remove = async (m: MaterialListItem) => {
     const ok = await confirm({
@@ -220,8 +214,8 @@ function MaterialsList({ onEdit, onNew }: { onEdit: (m: MaterialListItem) => voi
                 t('Stock (estimated)'),
                 t('Bought (quantity)'),
                 t('Used (quantity)'),
-                t('Bought (money)'),
-                t('Unpaid'),
+                `${t('Bought (money)')} (${main?.code ?? ''})`,
+                `${t('Unpaid')} (${main?.code ?? ''})`,
                 t('Usual seller'),
                 t('Company'),
                 t('Seller phone'),
@@ -238,14 +232,15 @@ function MaterialsList({ onEdit, onNew }: { onEdit: (m: MaterialListItem) => voi
 
       <div className="grid grid-cols-3 gap-3">
         <StatCard label={t('Registered materials')} value={totals.count} icon={Package} />
-        <StatCard label={t('Bought (all orders)')} value={<Amounts amounts={totals.bought} />} icon={ShoppingCart} tone="sky" />
+        <StatCard label={t('Bought (all orders)')} value={mainMoney(totals.bought)} icon={ShoppingCart} tone="sky" />
         <StatCard
           label={t('Still to pay to sellers')}
-          value={<Amounts amounts={totals.unpaid} />}
+          value={mainMoney(totals.unpaid)}
           icon={Wallet}
-          tone={totals.unpaid.length ? 'red' : 'slate'}
+          tone={totals.unpaid > 0 ? 'red' : 'slate'}
         />
       </div>
+      <MainCurrencyNote className="-mt-2" />
 
       <div className={cn('card overflow-hidden transition-opacity', loading && data && 'opacity-60')}>
         {error && !data ? (
@@ -320,8 +315,8 @@ function MaterialsList({ onEdit, onNew }: { onEdit: (m: MaterialListItem) => voi
                         <span className="text-slate-400">{t('General')}</span>
                       )}
                     </td>
-                    <td className={cn('num', m.unpaidTotal.length ? 'font-medium text-rose-700' : 'text-slate-400')}>
-                      <Amounts amounts={m.unpaidTotal} empty="—" />
+                    <td className={cn('num', m.unpaidTotal > 0 ? 'font-medium text-rose-700' : 'text-slate-400')}>
+                      {m.unpaidTotal > 0 ? mainMoney(m.unpaidTotal) : '—'}
                     </td>
                     <td className="hidden whitespace-nowrap text-slate-600 min-[1440px]:table-cell">{m.lastOrderDate ? f.date(m.lastOrderDate) : '—'}</td>
                     <td className="col-actions" onClick={(e) => e.stopPropagation()}>
@@ -346,8 +341,8 @@ function MaterialsList({ onEdit, onNew }: { onEdit: (m: MaterialListItem) => voi
 }
 
 function OrdersList() {
-  const money = useMoney();
-  const { get, defaultId } = useCurrencies();
+  const mainMoney = useMainMoney();
+  const { get, main } = useCurrencies();
   const t = useT();
   const f = useFormat();
   const actions = useActions();
@@ -361,12 +356,8 @@ function OrdersList() {
   useEffect(() => setPage(1), [query]);
   const { data, error, loading, reload } = useQuery(() => api('purchases.list', { ...query, page, pageSize: 50 }), [query, page]);
 
-  // The totals come by currency: amounts in different currencies are never added together.
-  const summary = (pick: (s: MoneySummary) => number) =>
-    (data?.summary ?? []).map((s) => ({ currencyId: s.currencyId, amount: pick(s) })).filter((a) => a.amount !== 0);
-  const inText = (amounts: CurrencyAmount[]) =>
-    amounts.length ? amounts.map((a) => money(a.amount, a.currencyId)).join(', ') : money(0, defaultId);
-  const owed = summary((s) => s.balance);
+  // Totals in the main currency: each order at its own exchange rate.
+  const summary = data?.summary;
 
   const doExport = async () => {
     const all = await api('purchases.list', { ...query, page: 1, pageSize: 100000 });
@@ -378,8 +369,10 @@ function OrdersList() {
         t('Quantity'),
         t('Unit'),
         t('Currency'),
+        t('Exchange rate'),
         t('Price per unit'),
         t('Total'),
+        t('Total in {code}', { code: main?.code ?? '' }),
         t('Amount paid'),
         t('Still owed'),
         t('Status'),
@@ -397,8 +390,13 @@ function OrdersList() {
         p.quantity,
         p.unit,
         get(p.currencyId)?.code ?? '',
+        p.rate,
         centsToNumber(p.unitCost),
         centsToNumber(p.total),
+        (() => {
+          const inMain = toMain(p.total, p.rate);
+          return inMain === null ? null : centsToNumber(inMain);
+        })(),
         centsToNumber(p.paid),
         centsToNumber(p.balance),
         p.overdue ? t('Overdue') : p.status === 'paid' ? t('Paid') : p.status === 'partial' ? t('Partly paid') : t('Not paid'),
@@ -432,25 +430,26 @@ function OrdersList() {
       <div className="grid grid-cols-3 gap-3">
         <StatCard
           label={t('Orders')}
-          value={data ? data.summary.reduce((n, s) => n + s.count, 0) : '—'}
+          value={summary ? summary.count : '—'}
           sub={`${f.date(range.from)} – ${f.date(range.to)}`}
           icon={ShoppingCart}
         />
         <StatCard
           label={t('Total bought')}
-          value={data ? <Amounts amounts={summary((s) => s.total)} /> : '—'}
-          sub={data ? t('{amount} paid', { amount: inText(summary((s) => s.paid)) }) : undefined}
+          value={summary ? mainMoney(summary.total) : '—'}
+          sub={summary ? t('{amount} paid', { amount: mainMoney(summary.paid) }) : undefined}
           icon={Package}
           tone="sky"
         />
         <StatCard
           label={t('Still to pay')}
-          value={data ? <Amounts amounts={owed} /> : '—'}
+          value={summary ? mainMoney(summary.balance) : '—'}
           sub={t('for these orders')}
           icon={Wallet}
-          tone={owed.length ? 'red' : 'slate'}
+          tone={summary && summary.balance > 0 ? 'red' : 'slate'}
         />
       </div>
+      <MainCurrencyNote className="-mt-2" />
       <div className={cn('card overflow-hidden transition-opacity', loading && data && 'opacity-60')}>
         {error && !data ? (
           <ErrorState error={error} onRetry={reload} />
@@ -483,6 +482,7 @@ function OrdersList() {
 
 function StockCounts({ onNew }: { onNew: () => void }) {
   const money = useMoney();
+  const mainMoney = useMainMoney();
   const t = useT();
   const f = useFormat();
   const confirm = useConfirm();
@@ -546,9 +546,7 @@ function StockCounts({ onNew }: { onNew: () => void }) {
                     <td className="whitespace-nowrap font-medium text-slate-900">{f.date(c.countDate)}</td>
                     <td>{c.serviceName}</td>
                     <td className="num">{c.lineCount}</td>
-                    <td className="num font-medium">
-                      <Amounts amounts={c.values} />
-                    </td>
+                    <td className="num font-medium">{mainMoney(c.value)}</td>
                     <td className="col-actions" onClick={(e) => e.stopPropagation()}>
                       <IconButton icon={Trash2} label={t('Delete count')} tone="danger" onClick={() => void remove(c.id)} />
                     </td>
@@ -578,16 +576,16 @@ function StockCounts({ onNew }: { onNew: () => void }) {
                         {f.qty(l.quantity)} {l.unit}
                       </td>
                       <td className="num">{money(l.unitCost, l.currencyId)}</td>
-                      <td className="num font-medium">{money(l.value, l.currencyId)}</td>
+                      <td className="num font-medium">
+                        <MoneyMain cents={l.value} currencyId={l.currencyId} rate={l.rate} />
+                      </td>
                     </tr>
                   ))}
                 </tbody>
                 <tfoot>
                   <tr>
                     <td colSpan={3}>{t('Total value')}</td>
-                    <td className="num">
-                      <Amounts amounts={detail.values} />
-                    </td>
+                    <td className="num">{mainMoney(detail.value)}</td>
                   </tr>
                 </tfoot>
               </table>
@@ -595,6 +593,7 @@ function StockCounts({ onNew }: { onNew: () => void }) {
           </Card>
         </div>
       )}
+      {data && data.length > 0 && <MainCurrencyNote />}
     </div>
   );
 }
