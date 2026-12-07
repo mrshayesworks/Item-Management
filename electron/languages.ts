@@ -1,4 +1,5 @@
 import fs from 'fs';
+import { DEFAULT_TEXT_SIZE, isTextSize } from '../shared/theme';
 import path from 'path';
 import {
   checkTranslation,
@@ -253,7 +254,7 @@ export class LanguageManager {
       currencySymbol: values.currencySymbol || '$',
       currencyPosition: values.currencyPosition === 'after' ? 'after' : 'before',
       currencyDecimals: decimals === 0 ? 0 : 2,
-      textSize: values.textSize === 'large' || values.textSize === 'xlarge' ? values.textSize : 'normal',
+      textSize: isTextSize(values.textSize) ? values.textSize : DEFAULT_TEXT_SIZE,
     };
   }
 

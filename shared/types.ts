@@ -24,13 +24,36 @@ export interface PageQuery {
 }
 
 // ---------------------------------------------------------------- settings / app
+/** The size of all text and buttons (Settings → Appearance). */
+export type TextSize = 'small' | 'normal' | 'large' | 'xlarge' | 'xxlarge';
+
 export interface Settings {
   businessName: string;
   /** Shown on sale receipts (optional). */
   businessPhone: string;
   businessAddress: string;
-  textSize: 'normal' | 'large' | 'xlarge';
+  // The look of the program (shared/theme.ts). It belongs to this computer, like the language: it stays when the
+  // data is replaced by a backup or erased.
+  textSize: TextSize;
+  /** A ready-made theme color (indigo, blue…) or a color of the user's own (#rrggbb). */
+  themeColor: string;
+  /** The menu on the left takes a dark shade of the theme color (otherwise dark gray). */
+  sideMenuColored: boolean;
+  /** "default" (Inter), "system:<Windows font>" or "file:<file in the fonts folder>" (a font the user added). */
+  font: string;
   onboarded: boolean;
+}
+
+/** A font the user added (a file in the "fonts" folder of the data folder). */
+export interface FontInfo {
+  /** The file name: what the settings keep ("file:<file>"). */
+  file: string;
+  /** The name written in the font ("Comic Sans MS", "Roboto Bold"…), or the file name. */
+  name: string;
+  format: 'truetype' | 'opentype' | 'woff' | 'woff2';
+  /** One file with every weight (a variable font): bold text then uses its own bold letters. */
+  variable: boolean;
+  size: number;
 }
 
 // ---------------------------------------------------------------- currencies
@@ -943,5 +966,5 @@ export interface ConfigDefaults {
   currencySymbol: string;
   currencyPosition: 'before' | 'after';
   currencyDecimals: number;
-  textSize: 'normal' | 'large' | 'xlarge';
+  textSize: TextSize;
 }

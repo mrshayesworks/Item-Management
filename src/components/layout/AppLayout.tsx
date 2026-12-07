@@ -76,7 +76,7 @@ export function AppLayout({ children }: { children: ReactNode }) {
 
   return (
     <div className="flex h-screen print:block print:h-auto">
-      <aside className="flex w-60 shrink-0 flex-col bg-slate-900 px-3 py-4 print:hidden xl:w-64">
+      <aside className="flex w-60 shrink-0 flex-col bg-sidebar px-3 py-4 print:hidden xl:w-64">
         <div className="mb-5 flex items-center gap-3 px-2">
           <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-brand-400 to-brand-700 text-white shadow-lg shadow-brand-900/40">
             <Package size={21} strokeWidth={2.2} />

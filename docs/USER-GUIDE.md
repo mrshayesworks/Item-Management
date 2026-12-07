@@ -22,7 +22,8 @@ It can be printed.
 9. [Find, change or delete a record](#9-find-change-or-delete-a-record)
 10. [Excel and printing](#10-excel-and-printing)
 11. [Keep your data safe](#11-keep-your-data-safe)
-12. [Words used in the program](#12-words-used-in-the-program)
+12. [Colors, font and text size](#12-colors-font-and-text-size)
+13. [Words used in the program](#13-words-used-in-the-program)
 
 Installing the program, moving it to a new computer and other technical topics are in
 [INSTALL.md](INSTALL.md). Changing and translating the language is in
@@ -61,7 +62,7 @@ The menu on the left is always there:
 | **Transactions** | All money in and out, unpaid bills, rent, salaries and other costs. |
 | **Analysis** | Profit by day, week, month or year. |
 | **Help & guide** | Short instructions, in your language. |
-| **Settings & backup** | Language, business name, phone and address, currencies, text size, backups. |
+| **Settings & backup** | Language, business name, phone and address, currencies, colors, font and text size, backups. |
 
 ---
 
@@ -357,7 +358,33 @@ Click **Table** above any chart to see the exact numbers.
 
 ---
 
-## 12. Words used in the program
+## 12. Colors, font and text size
+
+Open **Settings & backup → Appearance**. Every change is shown at once.
+
+- **Theme color:** the color of the buttons, the links and the selected menu item. Click one of the
+  10 colors, or **Your own** to pick any color. The program makes the lighter and darker shades by
+  itself and keeps the text easy to read on every color.
+- **Color the side menu too:** the menu on the left takes a dark shade of the theme color instead of
+  dark gray.
+- **Font:** click a font to use it. The list shows the standard font (Inter), the Windows fonts of
+  this computer and the fonts you added, each written in its own letters.
+- **Add a font file…:** choose a font file, for example from a USB stick: a `.ttf` or `.otf` file
+  (`.woff` and `.woff2` work too). The font is copied into the program, so the USB stick can be
+  removed. Letters the font does not have (for example Cyrillic or Chinese letters in a font made
+  for English) are shown in the standard font. The trash button next to a font you added deletes it.
+- **Text size:** Small, Normal, Large, Extra large or Largest. All text and buttons get bigger or
+  smaller.
+- **Standard colors and font** brings back the indigo color, the dark gray menu and the Inter font.
+
+The colors, the font and the text size belong to this computer, and the login screen uses them too.
+Restoring a backup or erasing all data keeps them. Fonts you added are not in backups: on a new
+computer, add them again (or copy the `fonts` folder, see
+[INSTALL.md](INSTALL.md#6-backups-and-moving-to-a-new-computer)).
+
+---
+
+## 13. Words used in the program
 
 | Word | Meaning |
 |---|---|

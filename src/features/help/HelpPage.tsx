@@ -10,6 +10,7 @@ import {
   Languages,
   Lightbulb,
   Package,
+  Palette,
   Printer,
   ReceiptText,
   Rocket,
@@ -204,6 +205,20 @@ function useTopics(): Topic[] {
         t('The settings file (config.txt) keeps the language of this computer. It can be changed with Notepad too.'),
       ],
       tip: t('Keep words in {curly brackets} exactly as they are: the program puts numbers and names there.'),
+    },
+    {
+      id: 'appearance',
+      icon: Palette,
+      title: t('Colors, font and text size'),
+      intro: t('You can change how the program looks on this computer: its color, its font and the size of the text.'),
+      steps: [
+        t('Open “Settings & backup” and find “Appearance”.'),
+        t('Click a color to change the color of the buttons and links. With “Your own” you can pick any color.'),
+        t('Click a font to use it. To use a font of your own, click “Add a font file…” and choose a .ttf or .otf file, for example from a USB stick.'),
+        t('Text size makes all text and buttons bigger. Choose “Largest” if the text is hard to read.'),
+        t('“Standard colors and font” brings back the colors and the font the program had at the start.'),
+      ],
+      tip: t('Fonts you add stay on this computer, in the “fonts” folder. On another computer, add them again.'),
     },
     {
       id: 'export',

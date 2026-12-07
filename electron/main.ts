@@ -9,12 +9,14 @@ import type { AppInfo, CsvExportInput, I18nPayload } from '../shared/types';
 import { BackupManager } from './backup';
 import { AppDatabase, DatabaseFileError, loadSqlJs, openDatabaseFile, verifyDatabaseBytes, writeFileAtomic } from './db/database';
 import { SCHEMA_VERSION, currentVersion, looksLikeAppDatabase, migrate } from './db/migrations';
+import { FontStore } from './fonts';
 import { createHandlers, isDatabaseEmpty, type Handlers } from './handlers';
 import { LanguageManager } from './languages';
 import { initLogger, log } from './logger';
 import { AppError } from './services/common';
 import { ensureDefaultUser, exportUsers, importUsers, resetPassword } from './services/auth';
 import { seedDemoData } from './services/demo';
+import { exportAppearance, importAppearance } from './services/settings';
 import { runE2E } from './e2e';
 import { runSmokeTest } from './smoke';
 import { currentLocale, setTranslation, tr } from './translate';
@@ -35,6 +37,8 @@ const dataDir = customDataDir ?? path.join(app.getPath('userData'), 'data');
 const dbPath = path.join(dataDir, 'item-management.db');
 const backupsDir = path.join(dataDir, 'backups');
 const configPath = path.join(dataDir, 'config.txt');
+// Fonts the user added (Settings → Appearance).
+const fonts = new FontStore(path.join(dataDir, 'fonts'));
 const devUrl = process.env.ELECTRON_RENDERER_URL || null;
 const indexHtml = path.join(__dirname, '../renderer/index.html');
 const smokeDir = process.env.ITEM_MGMT_SMOKE_DIR || null;
@@ -152,10 +156,13 @@ function applyPasswordReset(): void {
 
 function replaceDatabase(bytes: Uint8Array | null): void {
   // The login stays the one in use now: a backup or a new empty file has its own (older or default) password.
+  // So does the look chosen on this computer (colors, font, text size), like the language.
   const users = exportUsers(db);
+  const look = exportAppearance(db);
   const next = new AppDatabase(SQL, bytes, dbPath);
   migrate(next);
   importUsers(next, users);
+  importAppearance(next, look);
   next.persist();
   const old = db;
   db = next;
@@ -226,6 +233,21 @@ function appInfo(): AppInfo {
     dbSize,
     isEmpty: isDatabaseEmpty(db),
   };
+}
+
+/** Asks for a font file to add (Settings → Appearance). The self-check uses the font given by ITEM_MGMT_TEST_FONT. */
+async function chooseFontFile(): Promise<string | null> {
+  if (smokeDir && process.env.ITEM_MGMT_TEST_FONT) return process.env.ITEM_MGMT_TEST_FONT;
+  const options: Electron.OpenDialogOptions = {
+    title: tr('Choose a font file'),
+    properties: ['openFile'],
+    filters: [
+      { name: tr('Fonts'), extensions: ['ttf', 'otf', 'woff', 'woff2'] },
+      { name: tr('All files'), extensions: ['*'] },
+    ],
+  };
+  const result = await (mainWindow ? dialog.showOpenDialog(mainWindow, options) : dialog.showOpenDialog(options));
+  return result.canceled || !result.filePaths[0] ? null : result.filePaths[0];
 }
 
 function showSaveDialog(options: Electron.SaveDialogOptions): Promise<Electron.SaveDialogReturnValue> {
@@ -550,6 +572,12 @@ async function start(): Promise<void> {
       saveHelpPdf,
       savePrintPdf,
       openPrintedFile,
+      fonts,
+      chooseFontFile,
+      openFontsFolder: () => {
+        fs.mkdirSync(fonts.folder, { recursive: true });
+        void shell.openPath(fonts.folder);
+      },
     }),
   );
 

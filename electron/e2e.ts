@@ -365,10 +365,80 @@ const SCRIPT = String.raw`
 
     await step('text size setting enlarges the whole interface', async () => {
       await go('#/settings');
+      const html = document.documentElement;
       await tap(button(document, 'Extra large'));
-      await waitFor(() => document.documentElement.classList.contains('text-xlarge'), 'larger text');
+      await waitFor(() => html.classList.contains('text-xlarge') && getComputedStyle(html).fontSize === '18px', 'larger text');
       await tap(button(document, 'Normal'));
-      await waitFor(() => !document.documentElement.classList.contains('text-xlarge'), 'normal text');
+      await waitFor(() => !html.classList.contains('text-xlarge') && getComputedStyle(html).fontSize === '15px', 'normal text');
+    });
+
+    await step('appearance: a theme color, the side menu, a color of your own (kept when a backup is restored), a font file, the largest text, then the standard look', async () => {
+      await go('#/settings');
+      const root = document.documentElement;
+      const cssVar = (name) => getComputedStyle(root).getPropertyValue(name).trim();
+      const rgb = (name) => 'rgb(' + cssVar(name).split(' ').join(', ') + ')';
+      const menu = () => getComputedStyle(document.querySelector('aside')).backgroundColor;
+      const standardColor = cssVar('--brand-600');
+      const standardMenu = menu();
+      expect(standardColor === '79 70 229', 'the standard color should be indigo: ' + standardColor);
+
+      await tap(await waitFor(() => document.querySelector('button[role=radio][title="Teal"]'), 'color Teal'));
+      await waitFor(() => cssVar('--brand-600') !== standardColor, 'teal buttons');
+      expect((await call('settings.get')).themeColor === 'teal', 'teal not saved');
+      const sideMenu = Array.from(document.querySelectorAll('button[role=switch]')).find((b) => b.closest('label').textContent.includes('Color the side menu too'));
+      await tap(sideMenu);
+      await waitFor(() => menu() !== standardMenu, 'side menu in a dark teal');
+      expect(menu() === rgb('--brand-950'), 'the side menu should take the darkest theme color: ' + menu());
+      // (The switch changes color in 0.15 s.)
+      await waitFor(() => getComputedStyle(sideMenu).backgroundColor === rgb('--brand-600'), 'a switch that is on in the theme color');
+      expect((await call('settings.get')).sideMenuColored === true, 'side menu not saved');
+
+      // A color of one's own: shown at once, saved a moment later.
+      const backup = await call('backup.create');
+      const teal = cssVar('--brand-600');
+      setValue(document.querySelector('input[type=color]'), '#aa3366');
+      await waitFor(() => cssVar('--brand-600') !== teal, 'own color shown');
+      await sleep(700);
+      expect((await call('settings.get')).themeColor === '#aa3366', 'own color not saved');
+      // A color chosen just before leaving the page is saved too.
+      setValue(document.querySelector('input[type=color]'), '#3366aa');
+      window.location.hash = '#/';
+      let saved = '';
+      for (let i = 0; i < 30 && saved !== '#3366aa'; i++) { await sleep(100); saved = (await call('settings.get')).themeColor; }
+      expect(saved === '#3366aa', 'a color chosen just before leaving the page was not saved: ' + saved);
+      await go('#/settings');
+      // The backup was made in teal; the look of this computer stays after restoring it.
+      expect((await call('backup.restore', { path: backup.path })).restored, 'backup not restored');
+      const restored = await call('settings.get');
+      expect(restored.themeColor === '#3366aa' && restored.sideMenuColored, 'the look must stay when a backup is restored: ' + JSON.stringify(restored));
+
+      // A font file of one's own (in this mode, "Add a font file…" takes the file given by ITEM_MGMT_TEST_FONT).
+      await tap(button(document, 'Add a font file'));
+      await waitFor(() => document.body.textContent.includes('Font added'), 'message: font added', 10000);
+      const fonts = await call('appearance.fonts');
+      const font = (await call('settings.get')).font;
+      expect(fonts.length === 1 && font === 'file:' + fonts[0].file, 'the font added should be in use: ' + font + ' ' + JSON.stringify(fonts));
+      await waitFor(() => cssVar('--font-choice').startsWith('"Item Font'), 'the program in the font added');
+      expect(getComputedStyle(document.body).fontFamily.includes('Item Font'), 'the page does not use the font: ' + getComputedStyle(document.body).fontFamily);
+      expect(document.fonts.check('16px ' + cssVar('--font-choice')), 'the font added is not loaded');
+      const fontRow = Array.from(document.querySelectorAll('[role=radio][aria-checked=true]')).find((b) => b.textContent.includes(fonts[0].name));
+      expect(fontRow, 'the font added should be chosen in the list');
+      await tap(fontRow.parentElement.querySelector('button[aria-label="Delete font"]'));
+      const c = await dialogWith('Delete this font?');
+      await tap(button(c, 'Delete font'));
+      await waitFor(() => !topDialog() && document.body.textContent.includes('Font deleted'), 'message: font deleted');
+      expect((await call('settings.get')).font === 'default' && (await call('appearance.fonts')).length === 0, 'font not deleted');
+      await waitFor(() => cssVar('--font-choice').includes('Inter'), 'the standard font again');
+
+      await tap(button(document, 'Largest'));
+      await waitFor(() => root.classList.contains('text-xxlarge') && getComputedStyle(root).fontSize === '20px', 'largest text');
+      await tap(button(document, 'Normal'));
+      await waitFor(() => !root.classList.contains('text-xxlarge') && getComputedStyle(root).fontSize === '15px', 'normal text');
+
+      await tap(button(document, 'Standard colors and font'));
+      await waitFor(() => cssVar('--brand-600') === standardColor && menu() === standardMenu, 'the standard look again');
+      const end = await call('settings.get');
+      expect(end.themeColor === 'indigo' && !end.sideMenuColored && end.font === 'default', 'standard look not saved: ' + JSON.stringify(end));
     });
 
     await step('switch the language in Settings (screen and messages), then back to English', async () => {
@@ -629,6 +699,11 @@ const SCRIPT = String.raw`
 
 export async function runE2E(win: BrowserWindow, outDir: string): Promise<void> {
   fs.mkdirSync(outDir, { recursive: true });
+  // "Add a font file…" opens no dialog in this mode: it takes ITEM_MGMT_TEST_FONT, by default the Inter font of the program.
+  if (!process.env.ITEM_MGMT_TEST_FONT) {
+    const inter = path.join(app.getAppPath(), 'node_modules', '@fontsource-variable', 'inter', 'files', 'inter-latin-wght-normal.woff2');
+    if (fs.existsSync(inter)) process.env.ITEM_MGMT_TEST_FONT = inter;
+  }
   const consoleLines: string[] = [];
   win.webContents.on('console-message', (_e, level, message) => {
     if (level >= 2) consoleLines.push(`[error] ${message}`);

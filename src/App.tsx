@@ -1,3 +1,4 @@
+import type { Settings } from '@shared/types';
 import { Component, type ErrorInfo, type ReactNode } from 'react';
 import { HashRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { AlertTriangle, RotateCcw } from 'lucide-react';
@@ -105,11 +106,11 @@ function Shell() {
   );
 }
 
-export function App() {
+export function App({ initialSettings }: { initialSettings?: Settings | null }) {
   return (
     <ErrorBoundary>
       <I18nProvider>
-        <SettingsProvider>
+        <SettingsProvider initial={initialSettings}>
           <ConfirmProvider>
             <ToastProvider>
               <AuthProvider>

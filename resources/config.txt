@@ -15,7 +15,7 @@
 #  currencySymbol    for example $  €  £  ₩  ₽  ¥  ₹
 #  currencyPosition  before ($100) or after (100 ₽)
 #  currencyDecimals  2 (show cents) or 0 (no cents)
-#  textSize          normal, large or xlarge
+#  textSize          small, normal, large, xlarge or xxlarge
 # =============================================================
 
 language = en

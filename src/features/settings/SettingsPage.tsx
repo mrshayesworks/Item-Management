@@ -1,4 +1,3 @@
-import type { Settings } from '@shared/types';
 import {
   AlertTriangle,
   ArchiveRestore,
@@ -14,14 +13,13 @@ import {
   ShieldCheck,
   Sparkles,
   Trash2,
-  Type,
   Usb,
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Button } from '@/components/ui/Button';
 import { Badge, Card, Hint, PageHeader } from '@/components/ui/Display';
 import { LoadingBlock, useConfirm, useToast } from '@/components/ui/Feedback';
-import { Field, Input, SegmentedControl, Textarea } from '@/components/ui/Form';
+import { Field, Input, Textarea } from '@/components/ui/Form';
 import { CancelButton, Modal } from '@/components/ui/Overlay';
 import { api, errorMessage } from '@/lib/api';
 import { cn } from '@/lib/cn';
@@ -30,6 +28,7 @@ import { useQuery } from '@/lib/hooks';
 import { useFormat, useI18n } from '@/lib/i18n';
 import { useSettings } from '@/lib/settings';
 import { ChangePasswordDialog } from '../auth/PasswordDialogs';
+import { AppearanceCard } from './AppearanceCard';
 import { CurrenciesCard } from './CurrenciesCard';
 import { LanguageCard } from './LanguageCard';
 
@@ -109,15 +108,9 @@ export function SettingsPage() {
       }
     });
 
-  const sizes: { value: Settings['textSize']; label: string }[] = [
-    { value: 'normal', label: t('Normal') },
-    { value: 'large', label: t('Large') },
-    { value: 'xlarge', label: t('Extra large') },
-  ];
-
   return (
     <>
-      <PageHeader title={t('Settings & backup')} subtitle={t('Language, your business details, display and the safety of your data.')} icon={SettingsIcon} />
+      <PageHeader title={t('Settings & backup')} subtitle={t('Language, your business details, appearance and the safety of your data.')} icon={SettingsIcon} />
       <div className="grid grid-cols-1 gap-5 xl:grid-cols-2">
         <LanguageCard />
 
@@ -175,15 +168,7 @@ export function SettingsPage() {
               </div>
             </div>
           </Card>
-          <Card title={t('Display')} icon={Type}>
-            <Field label={t('Text size')} hint={t('Makes all text and buttons bigger and easier to read.')}>
-              <SegmentedControl
-                value={settings.textSize}
-                onChange={(textSize) => void update({ textSize }).catch((err) => toast.error(t('Could not save'), errorMessage(err)))}
-                options={sizes}
-              />
-            </Field>
-          </Card>
+          <AppearanceCard />
           <Card title={t('About')} icon={Info}>
             {!info ? (
               <LoadingBlock />
