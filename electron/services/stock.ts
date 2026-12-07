@@ -43,16 +43,45 @@ function readSummary(db: AppDatabase, id: number): StockCountSummary {
   return withValues(db, [requireRow(db.get<SummaryRow>(`${SUMMARY_SQL} WHERE c.id = ?`, [id]), msg('This stock count'))])[0];
 }
 
+/**
+ * A material's count before a date (for one restaurant), and how much of it was ordered for the restaurant since
+ * then: up to and including the date, as the food ordered on the day of a count is in it. Never counted: everything
+ * ordered up to the date.
+ */
+function materialHistory(
+  db: AppDatabase,
+  serviceId: number,
+  materialId: number,
+  date: string,
+): { lastCountQty: number | null; lastCountDate: string | null; purchasedSince: number } {
+  const last = db.get<{ qty: number; date: string }>(
+    `SELECT l.quantity AS qty, c.count_date AS date FROM stock_count_lines l JOIN stock_counts c ON c.id = l.stock_count_id
+     WHERE c.service_id = ? AND l.material_id = ? AND c.count_date < ? ORDER BY c.count_date DESC, c.id DESC LIMIT 1`,
+    [serviceId, materialId, date],
+  );
+  const purchasedSince = Number(
+    db.value(
+      `SELECT COALESCE(SUM(quantity), 0) FROM purchases
+       WHERE material_id = ? AND service_id = ? AND order_date <= ? AND order_date > ?`,
+      [materialId, serviceId, date, last ? last.date : '0000-00-00'],
+    ),
+  );
+  return { lastCountQty: last ? last.qty : null, lastCountDate: last ? last.date : null, purchasedSince };
+}
+
 export function getStockCount(db: AppDatabase, id: number): StockCountDetail {
   const summary = readSummary(db, id);
-  const lines = db.all<StockCountLine>(
+  const lines = db.all<Omit<StockCountLine, 'lastCountQty' | 'lastCountDate' | 'purchasedSince'>>(
     `SELECT l.material_id AS materialId, m.name AS materialName, m.unit, l.quantity, l.unit_cost AS unitCost, l.value,
        l.currency_id AS currencyId, l.rate
      FROM stock_count_lines l JOIN materials m ON m.id = l.material_id
      WHERE l.stock_count_id = ? ORDER BY m.category IS NULL, m.category COLLATE NOCASE, m.name COLLATE NOCASE`,
     [id],
   );
-  return { ...summary, lines };
+  return {
+    ...summary,
+    lines: lines.map((l) => ({ ...l, ...materialHistory(db, summary.serviceId, l.materialId, summary.countDate) })),
+  };
 }
 
 function requireRestaurant(db: AppDatabase, serviceId: unknown): { id: number; name: string } {
@@ -81,26 +110,12 @@ export function prepareStockCount(db: AppDatabase, args: { serviceId: number; da
     [service.id, service.id],
   );
   return materials.map((m) => {
-    const last = db.get<{ qty: number; date: string }>(
-      `SELECT l.quantity AS qty, c.count_date AS date FROM stock_count_lines l JOIN stock_counts c ON c.id = l.stock_count_id
-       WHERE c.service_id = ? AND l.material_id = ? AND c.count_date < ? ORDER BY c.count_date DESC, c.id DESC LIMIT 1`,
-      [service.id, m.materialId, date],
-    );
-    const purchasedSince = Number(
-      db.value(
-        `SELECT COALESCE(SUM(quantity), 0) FROM purchases
-         WHERE material_id = ? AND service_id = ? AND order_date <= ? AND order_date > ?`,
-        [m.materialId, service.id, date, last ? last.date : '0000-00-00'],
-      ),
-    );
     const price = priceAt(db, m.materialId, date);
     return {
       ...m,
       unitCost: price?.unitCost ?? null,
       currencyId: price?.currencyId ?? null,
-      lastCountQty: last ? last.qty : null,
-      lastCountDate: last ? last.date : null,
-      purchasedSince,
+      ...materialHistory(db, service.id, m.materialId, date),
     };
   });
 }

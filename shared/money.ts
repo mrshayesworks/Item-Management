@@ -75,6 +75,18 @@ export function roundQty(q: number): number {
   return Math.round(q * 1000) / 1000;
 }
 
+/**
+ * How much of a material a restaurant used between two stock counts: last count + ordered since − counted now
+ * (e.g. 3.8 kg + 3 kg − 5 kg = 1.8 kg). Below zero when the count holds more than that: an order may be missing.
+ * Null when it cannot be told: nothing counted now, or a first count holding more than was ordered before it (food
+ * the restaurant already had).
+ */
+export function quantityUsed(lastCount: number | null, orderedSince: number, countedNow: number | null): number | null {
+  if (countedNow === null) return null;
+  const used = roundQty((lastCount ?? 0) + orderedSince - countedNow);
+  return lastCount === null && used < 0 ? null : used;
+}
+
 function groupThousands(intPart: string): string {
   return intPart.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
 }

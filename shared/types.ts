@@ -770,7 +770,48 @@ export interface OpenBills {
 }
 
 // ---------------------------------------------------------------- analysis
-export type CostMethod = 'usage' | 'purchases' | 'inventory';
+/**
+ * How a service's material cost was found: the materials of each sale (normal services), or for a restaurant its
+ * stock counts, its stock counts with an estimate for the sales after the last count, or its orders (no counts yet).
+ */
+export type CostMethod = 'usage' | 'purchases' | 'inventory' | 'estimate';
+
+/** One count period of a restaurant: from one stock count to the next (electron/services/foodcost.ts). */
+export interface FoodCostPeriod {
+  /** The count at the start; null before the first count (the stock was empty before the first order). */
+  start: { date: string; value: number } | null;
+  end: { date: string; value: number };
+  /** The first day of the period: the day after the start count (or the day of the first order). */
+  firstDay: string;
+  /** The food ordered for the restaurant in the period (up to and including the day of the end count). */
+  orders: number;
+  /** The food used: stock at the start + orders − stock at the end. */
+  used: number;
+  sales: number;
+  /** The part of the food used and of the sales inside the report period: all of it unless the report cuts the period. */
+  usedInReport: number;
+  salesInReport: number;
+  partial: boolean;
+}
+
+/** Sales of a report period that no count period covers yet: after the last count (or before the first). */
+export interface FoodCostUncounted {
+  side: 'after' | 'before';
+  /** The last count ('after') or the first count ('before'). */
+  countDate: string;
+  sales: number;
+  /** The food ordered in that time. After the last count it is not a cost yet: the next count shows how much was used. */
+  orders: number;
+  /**
+   * The food cost % used for the estimate, measured on the nearest count periods (at least 4 weeks of them, when
+   * there are) from `rateFrom` to `rateTo`; null when no count period has sales yet.
+   */
+  rate: number | null;
+  rateFrom: string | null;
+  rateTo: string | null;
+  /** The estimated food cost of these sales (0 while no food cost % is known). */
+  cost: number;
+}
 
 export interface ServiceAnalysisRow {
   serviceId: number;
@@ -822,10 +863,13 @@ export interface RestaurantAnalysis {
   avgSale: number;
   activeDays: number;
   avgDailySales: number;
+  /** The food ordered for the restaurant in the period. */
   purchases: number;
-  costMethod: 'inventory' | 'purchases';
-  openingStock: { date: string; value: number } | null;
-  closingStock: { date: string; value: number } | null;
+  costMethod: 'inventory' | 'estimate' | 'purchases';
+  /** The count periods that touch the report period, oldest first. */
+  countPeriods: FoodCostPeriod[];
+  uncounted: FoodCostUncounted[];
+  /** The food cost of the period. */
   cogs: number;
   foodCostPct: number | null;
   grossProfit: number;
@@ -835,7 +879,7 @@ export interface RestaurantAnalysis {
   received: number;
   outstanding: number;
   byMethod: { method: PaymentMethod; amount: number }[];
-  series: { key: string; label: string; sales: number; purchases: number; costPct: number | null }[];
+  series: { key: string; label: string; sales: number; foodCost: number; purchases: number; costPct: number | null }[];
   byWeekday: { day: number; label: string; sales: number; days: number; average: number }[];
   topMaterials: { materialId: number; materialName: string; unit: string; quantity: number; amount: number; share: number }[];
   stockCounts: StockCountSummary[];
@@ -864,6 +908,10 @@ export interface StockCountLine {
   /** The currency the material was bought in, and its rate on the day of the count. */
   currencyId: number;
   rate: number | null;
+  /** The material's count before this one (null: counted for the first time), and the orders since then. */
+  lastCountQty: number | null;
+  lastCountDate: string | null;
+  purchasedSince: number;
 }
 
 export interface StockCountDetail extends StockCountSummary {

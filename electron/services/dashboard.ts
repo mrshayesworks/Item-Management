@@ -1,9 +1,9 @@
 import { addDays, bucketKeys, bucketLabel, startOfMonth } from '../../shared/dates';
 import type { DashboardMoney, DashboardSummary, OpenBill } from '../../shared/types';
 import type { AppDatabase } from '../db/database';
-import { restaurantCost } from './analysis';
 import { today } from './common';
 import { inMain } from './currencies';
+import { restaurantFoodCost } from './foodcost';
 import { openBills, outstandingTotals } from './payments';
 import { listPurchases } from './purchases';
 import { listSales } from './sales';
@@ -24,7 +24,8 @@ function homeFigures(
     `SELECT COUNT(*) AS cnt, ${sumMain('total')} AS revenue FROM sales WHERE sale_date >= ? AND sale_date <= ?`,
     [monthFrom, t],
   ) ?? { cnt: 0, revenue: 0 };
-  // Materials used by the normal services' sales this month, and the restaurants' food cost.
+  // Materials used by the normal services' sales this month, and the restaurants' food cost (from their stock
+  // counts: food ordered after the last count is not a cost yet).
   const normalCost = Number(
     db.value(
       `SELECT ${sumMain('s.material_cost', 's.rate')} FROM sales s JOIN services sv ON sv.id = s.service_id
@@ -33,7 +34,7 @@ function homeFigures(
     ),
   );
   const restaurantIds = db.all<{ id: number }>("SELECT id FROM services WHERE type = 'restaurant'").map((r) => r.id);
-  const materialCost = normalCost + restaurantIds.reduce((sum, id) => sum + restaurantCost(db, id, monthFrom, t).cogs, 0);
+  const materialCost = normalCost + restaurantIds.reduce((sum, id) => sum + restaurantFoodCost(db, id, monthFrom, t).cost, 0);
 
   const cash = (from: string, to: string) =>
     db.get<{ moneyIn: number; moneyOut: number }>(

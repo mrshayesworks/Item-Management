@@ -1,9 +1,10 @@
 import type { PaymentMethod, ServiceType } from '../../shared/constants';
-import { WEEKDAYS, addDays, bucketKey, bucketKeys, bucketLabel, weekdayIndex } from '../../shared/dates';
+import { WEEKDAYS, bucketKey, bucketKeys, bucketLabel, weekdayIndex } from '../../shared/dates';
 import type { AnalysisOverview, CostMethod, PeriodQuery, RestaurantAnalysis, ServiceAnalysisRow } from '../../shared/types';
 import type { AppDatabase } from '../db/database';
 import { AppError, msg, requireRow, toBool, tr } from './common';
 import { inMain } from './currencies';
+import { dailyFoodCostOf, foodCostLedger, foodCostOf } from './foodcost';
 import { validatePeriod } from './period';
 import { listStockCounts } from './stock';
 
@@ -19,56 +20,6 @@ function sumMain(amount: string, rate = 'rate'): string {
 /** SQL: the sum of the payments in (or out) in the main currency. */
 function sumPaid(direction: 'in' | 'out', alias = ''): string {
   return `COALESCE(SUM(CASE WHEN ${alias}direction = '${direction}' THEN ${inMain(`${alias}amount`, `${alias}rate`)} ELSE 0 END), 0)`;
-}
-
-export interface RestaurantCost {
-  method: 'inventory' | 'purchases';
-  purchases: number;
-  opening: { date: string; value: number } | null;
-  closing: { date: string; value: number } | null;
-  cogs: number;
-}
-
-/**
- * Cost of food sold for a restaurant service, following the periodic-inventory method used in
- * restaurant accounting (Uniform System of Accounts for Restaurants):
- *
- *   Cost of food sold = Opening stock + Purchases − Closing stock
- *
- * Opening stock = the last stock count before the period; closing stock = the last count inside it.
- * Without both counts the cost falls back to the purchases made for the service in the period.
- * In the main currency: each order at its rate, each counted material at the rate of the count.
- */
-export function restaurantCost(db: AppDatabase, serviceId: number, from: string, to: string): RestaurantCost {
-  const purchases = Number(
-    db.value(`SELECT ${sumMain('total')} FROM purchases WHERE service_id = ? AND order_date >= ? AND order_date <= ?`, [
-      serviceId,
-      from,
-      to,
-    ]),
-  );
-  const countValue = `(SELECT ${sumMain('l.value', 'l.rate')} FROM stock_count_lines l WHERE l.stock_count_id = c.id)`;
-  let opening =
-    db.get<{ date: string; value: number }>(
-      `SELECT c.count_date AS date, ${countValue} AS value FROM stock_counts c
-       WHERE c.service_id = ? AND c.count_date < ? ORDER BY c.count_date DESC, c.id DESC LIMIT 1`,
-      [serviceId, from],
-    ) ?? null;
-  const closing =
-    db.get<{ date: string; value: number }>(
-      `SELECT c.count_date AS date, ${countValue} AS value FROM stock_counts c
-       WHERE c.service_id = ? AND c.count_date >= ? AND c.count_date <= ? ORDER BY c.count_date DESC, c.id DESC LIMIT 1`,
-      [serviceId, from, to],
-    ) ?? null;
-  if (!opening && closing) {
-    // Nothing was ever bought before the period, so the opening stock was empty.
-    const earlier = db.value('SELECT 1 FROM purchases WHERE service_id = ? AND order_date < ? LIMIT 1', [serviceId, from]);
-    if (!earlier) opening = { date: addDays(from, -1), value: 0 };
-  }
-  if (opening && closing) {
-    return { method: 'inventory', purchases, opening, closing, cogs: opening.value + purchases - closing.value };
-  }
-  return { method: 'purchases', purchases, opening, closing, cogs: purchases };
 }
 
 function byId<T extends { serviceId: number | null }>(rows: T[]): Map<number | null, T> {
@@ -118,15 +69,19 @@ export function analysisOverview(db: AppDatabase, query: PeriodQuery): AnalysisO
   const other = byId(otherRows);
 
   const rows: ServiceAnalysisRow[] = [];
+  // The food cost of each restaurant by day, for the chart.
+  const restaurantDays: Map<string, number>[] = [];
   for (const sv of services) {
     const s = sales.get(sv.id);
     const revenue = s?.revenue ?? 0;
     let materialCost: number;
     let costMethod: CostMethod;
     if (sv.type === 'restaurant') {
-      const rc = restaurantCost(db, sv.id, from, to);
-      materialCost = rc.cogs;
-      costMethod = rc.method;
+      const ledger = foodCostLedger(db, sv.id);
+      const fc = foodCostOf(ledger, from, to);
+      materialCost = fc.cost;
+      costMethod = fc.method;
+      restaurantDays.push(dailyFoodCostOf(ledger, from, to));
     } else {
       materialCost = s?.cost ?? 0;
       costMethod = 'usage';
@@ -175,7 +130,8 @@ export function analysisOverview(db: AppDatabase, query: PeriodQuery): AnalysisO
     return { type, revenue: rev, materialCost: cost, grossProfit: rev - cost, salesCount: sum(list, 'salesCount'), purchased: sum(list, 'purchased') };
   });
 
-  // Chart series. Restaurant costs per period use purchases (stock counts rarely line up with every bar).
+  // Chart series. A restaurant's food cost is shared out over the days of each count period by their sales
+  // (electron/services/foodcost.ts), so a big order does not show as a loss on the day it was bought.
   const keys = bucketKeys(from, to, groupBy);
   const buckets = new Map(keys.map((k) => [k, { revenue: 0, materialCost: 0, purchased: 0 }]));
   const salesDaily = db.all<{ d: string; revenue: number; cost: number }>(
@@ -192,23 +148,25 @@ export function analysisOverview(db: AppDatabase, query: PeriodQuery): AnalysisO
       b.materialCost += r.cost;
     }
   }
-  const purchasesDaily = db.all<{ d: string; purchased: number; restaurant: number }>(
-    `SELECT p.order_date AS d, ${sumMain('p.total', 'p.rate')} AS purchased,
-       COALESCE(SUM(CASE WHEN sv.type = 'restaurant' THEN ${inMain('p.total', 'p.rate')} ELSE 0 END), 0) AS restaurant
-     FROM purchases p LEFT JOIN services sv ON sv.id = p.service_id
-     WHERE p.order_date >= ? AND p.order_date <= ? GROUP BY p.order_date`,
+  const purchasesDaily = db.all<{ d: string; purchased: number }>(
+    `SELECT order_date AS d, ${sumMain('total')} AS purchased FROM purchases
+     WHERE order_date >= ? AND order_date <= ? GROUP BY order_date`,
     range,
   );
   for (const r of purchasesDaily) {
     const b = buckets.get(bucketKey(r.d, groupBy));
-    if (b) {
-      b.purchased += r.purchased;
-      b.materialCost += r.restaurant;
+    if (b) b.purchased += r.purchased;
+  }
+  for (const days of restaurantDays) {
+    for (const [d, cost] of days) {
+      const b = buckets.get(bucketKey(d, groupBy));
+      if (b) b.materialCost += cost;
     }
   }
   const series = keys.map((key) => {
     const b = buckets.get(key) ?? { revenue: 0, materialCost: 0, purchased: 0 };
-    return { key, label: bucketLabel(key, groupBy), ...b, grossProfit: b.revenue - b.materialCost };
+    const materialCost = Math.round(b.materialCost);
+    return { key, label: bucketLabel(key, groupBy), ...b, materialCost, grossProfit: b.revenue - materialCost };
   });
 
   const topMaterials = db
@@ -259,7 +217,8 @@ export function restaurantAnalysis(db: AppDatabase, args: PeriodQuery & { servic
      FROM sales WHERE service_id = ? AND sale_date >= ? AND sale_date <= ?`,
     range,
   ) ?? { cnt: 0, total: 0, activeDays: 0 };
-  const rc = restaurantCost(db, id, from, to);
+  const ledger = foodCostLedger(db, id);
+  const fc = foodCostOf(ledger, from, to);
   const other = db.get<{ income: number; expenses: number }>(
     `SELECT ${sumPaid('in')} AS income, ${sumPaid('out')} AS expenses
      FROM payments WHERE sale_id IS NULL AND purchase_id IS NULL AND service_id = ? AND payment_date >= ? AND payment_date <= ?`,
@@ -286,7 +245,7 @@ export function restaurantAnalysis(db: AppDatabase, args: PeriodQuery & { servic
   );
 
   const keys = bucketKeys(from, to, groupBy);
-  const buckets = new Map(keys.map((k) => [k, { sales: 0, purchases: 0 }]));
+  const buckets = new Map(keys.map((k) => [k, { sales: 0, foodCost: 0, purchases: 0 }]));
   const salesDaily = db.all<{ d: string; total: number }>(
     `SELECT sale_date AS d, ${sumMain('total')} AS total FROM sales
      WHERE service_id = ? AND sale_date >= ? AND sale_date <= ? GROUP BY sale_date`,
@@ -310,9 +269,14 @@ export function restaurantAnalysis(db: AppDatabase, args: PeriodQuery & { servic
     const b = buckets.get(bucketKey(r.d, groupBy));
     if (b) b.purchases += r.total;
   }
+  for (const [d, cost] of dailyFoodCostOf(ledger, from, to)) {
+    const b = buckets.get(bucketKey(d, groupBy));
+    if (b) b.foodCost += cost;
+  }
   const series = keys.map((key) => {
-    const b = buckets.get(key) ?? { sales: 0, purchases: 0 };
-    return { key, label: bucketLabel(key, groupBy), ...b, costPct: b.sales ? b.purchases / b.sales : null };
+    const b = buckets.get(key) ?? { sales: 0, foodCost: 0, purchases: 0 };
+    const foodCost = Math.round(b.foodCost);
+    return { key, label: bucketLabel(key, groupBy), ...b, foodCost, costPct: b.sales ? foodCost / b.sales : null };
   });
 
   const topMaterials = db
@@ -324,9 +288,9 @@ export function restaurantAnalysis(db: AppDatabase, args: PeriodQuery & { servic
        GROUP BY p.material_id ORDER BY amount DESC LIMIT 10`,
       range,
     )
-    .map((r) => ({ ...r, share: rc.purchases ? r.amount / rc.purchases : 0 }));
+    .map((r) => ({ ...r, share: fc.purchases ? r.amount / fc.purchases : 0 }));
 
-  const grossProfit = s.total - rc.cogs;
+  const grossProfit = s.total - fc.cost;
   return {
     service: { id, name: service.name },
     period: { from, to, groupBy, days },
@@ -335,12 +299,12 @@ export function restaurantAnalysis(db: AppDatabase, args: PeriodQuery & { servic
     avgSale: s.cnt ? Math.round(s.total / s.cnt) : 0,
     activeDays: s.activeDays,
     avgDailySales: s.activeDays ? Math.round(s.total / s.activeDays) : 0,
-    purchases: rc.purchases,
-    costMethod: rc.method,
-    openingStock: rc.opening,
-    closingStock: rc.closing,
-    cogs: rc.cogs,
-    foodCostPct: s.total ? rc.cogs / s.total : null,
+    purchases: fc.purchases,
+    costMethod: fc.method,
+    countPeriods: fc.periods,
+    uncounted: fc.uncounted,
+    cogs: fc.cost,
+    foodCostPct: s.total ? fc.cost / s.total : null,
     grossProfit,
     otherIncome: other.income,
     otherExpenses: other.expenses,

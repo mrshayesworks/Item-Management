@@ -78,7 +78,7 @@ Open **Services & sales → Services** and click **New service**. Choose the typ
 |---|---|---|
 | Example | Catering for an event, a birthday cake, a repair | A café or a restaurant: many small sales every day |
 | Each sale keeps | The buyer, the materials used, the profit | Only the amount and how it was paid |
-| Material cost | The materials of each sale, at their price on the day of the sale | The food bought for the restaurant, and your stock counts |
+| Material cost | The materials of each sale, at their price on the day of the sale | The food used between your stock counts (the food bought, until you count) |
 
 ### 3.2 What you buy (materials)
 
@@ -283,16 +283,34 @@ the new price and the date.
 ## 7. Count your stock (restaurants)
 
 A restaurant cannot know how much of each ingredient every dish uses. A stock count makes the food
-cost exact:
+cost exact. From one count to the next:
 
-> **Food cost = stock at the start + purchases − stock at the end**
+> **Food used = stock at the first count + food bought in between − stock at the next count**
 
 1. At the end of a week or a month, after closing, open **Materials → Stock counts** and click
    **New stock count**.
 2. Write how much of each ingredient is left. Leave a line empty if you did not count it.
-3. Click **Save**. The program calculates the value of the stock with the prices of that day.
+3. The column **Used** shows how much of each ingredient was used: last count + bought since −
+   counted now. For example, 3.8 kg at the last count + 3 kg bought − 5 kg now = 1.8 kg used.
+   In red, the count is higher than the last count and the orders together: an order may be missing,
+   or the count is wrong.
+4. Click **Save**. The program calculates the value of the stock with the prices of that day.
 
 Count on the same day every week or every month.
+
+How the food cost is counted:
+
+- The food used between two counts is the food cost of the sales made between them.
+- **Food you buy after a count is not a cost yet.** You may buy more while you cook with the food
+  you have: what you did not use is still in your stock, and the next count shows how much was used.
+  So a big order does not make the profit fall below zero.
+- The sales after the last count get an estimated food cost: their amount × the food cost % of your
+  last counts (at least the last 4 weeks). The next count replaces the estimate with the real amount.
+- When the period you look at covers only part of the time between two counts, the food used is
+  shared out by the sales of each part.
+- Before your first stock count, the food cost is the food you bought.
+- Open a count in **Materials → Stock counts** to see, for each ingredient, the last count, what was
+  bought since and what was used.
 
 ---
 
@@ -318,6 +336,7 @@ How to read the numbers:
 | **Gross profit** | Revenue − material cost. |
 | **Other expenses** | Rent, salaries, electricity and other costs. |
 | **Net profit** | Gross profit + other income − other expenses. What the business really earned. |
+| **Food cost** | Restaurant: the food used, from your stock counts (see [section 7](#7-count-your-stock-restaurants)). |
 | **Food cost %** | Food cost ÷ restaurant sales. Most restaurants are between **28% and 35%**. |
 
 ![Restaurant analysis](images/restaurant-analysis.png)
