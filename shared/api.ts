@@ -10,6 +10,7 @@ import type {
   BackupInfo,
   CashflowSummary,
   ConfigDefaults,
+  FontInfo,
   I18nPayload,
   Contact,
   ContactDetail,
@@ -66,7 +67,7 @@ export interface ApiMethods {
   'app.info'(): AppInfo;
 
   // Login. Every other operation needs a logged-in user, except those of the login screen
-  // (app.info, settings.get, i18n.get, i18n.setLanguage, data.openFolder).
+  // (app.info, settings.get, appearance.fontData, i18n.get, i18n.setLanguage, data.openFolder).
   'auth.status'(): AuthStatus;
   'auth.login'(input: LoginInput): AuthStatus;
   'auth.logout'(): AuthStatus;
@@ -86,6 +87,17 @@ export interface ApiMethods {
   /** Sets the rates of currencies that have none yet (data from a version without exchange rates). */
   'currencies.setRates'(rates: CurrencyRateInput[]): Currency[];
   'settings.update'(patch: Partial<Settings>): Settings;
+
+  // Fonts the user added (Settings → Appearance), kept in the "fonts" folder of the data folder.
+  'appearance.fonts'(): FontInfo[];
+  /** Asks for a font file (.ttf, .otf, .woff, .woff2) and copies it into the fonts folder (null: no file chosen). */
+  'appearance.addFont'(): FontInfo | null;
+  /** The bytes of a font of the fonts folder, to show it (also on the login screen). */
+  'appearance.fontData'(file: string): { data: Uint8Array; variable: boolean };
+  /** Deletes a font of the fonts folder; when it was in use, the standard font comes back. */
+  'appearance.deleteFont'(file: string): Settings;
+  'appearance.openFontsFolder'(): void;
+
   'dashboard.summary'(): DashboardSummary;
 
   'contacts.list'(query: ContactQuery): ContactListItem[];

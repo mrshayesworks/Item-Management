@@ -1,6 +1,8 @@
 import type { ApiMethods } from '../shared/api';
+import { DEFAULT_FONT } from '../shared/theme';
 import type { AppInfo, BackupInfo, ConfigDefaults, CsvExportInput, I18nPayload } from '../shared/types';
 import type { AppDatabase } from './db/database';
+import type { FontStore } from './fonts';
 import { analysisOverview, restaurantAnalysis } from './services/analysis';
 import { authStatus, changePassword, keepDefaultPassword, login, sessionUser, type Session } from './services/auth';
 import { AppError } from './services/common';
@@ -60,6 +62,11 @@ export interface HandlerContext {
   saveHelpPdf(): Promise<{ path: string } | null>;
   savePrintPdf(name: string): Promise<{ path: string } | null>;
   openPrintedFile(path: string): void;
+  /** The fonts the user added (the "fonts" folder of the data folder). */
+  fonts: FontStore;
+  /** Asks the user for a font file (null: no file chosen). */
+  chooseFontFile(): Promise<string | null>;
+  openFontsFolder(): void;
 }
 
 export type Handlers = {
@@ -84,10 +91,12 @@ function opt<T>(value: unknown): T {
 }
 
 /** What the login screen may ask before anybody is logged in. */
-// (data.openFolder: for "Forgot the password?", which explains how to reset it in config.txt.)
+// (data.openFolder: for "Forgot the password?", which explains how to reset it in config.txt;
+// appearance.fontData: the login screen is shown in the font chosen in Settings.)
 const PUBLIC_METHODS = new Set<string>([
   'app.info',
   'settings.get',
+  'appearance.fontData',
   'i18n.get',
   'i18n.setLanguage',
   'data.openFolder',
@@ -130,6 +139,19 @@ export function createHandlers(ctx: HandlerContext): Handlers {
 
     'settings.get': () => getSettings(db()),
     'settings.update': (patch) => updateSettings(db(), opt(patch)),
+    'appearance.fonts': () => ctx.fonts.list(),
+    'appearance.addFont': async () => {
+      const file = await ctx.chooseFontFile();
+      return file ? ctx.fonts.add(file) : null;
+    },
+    'appearance.fontData': (file) => ctx.fonts.read(file),
+    'appearance.deleteFont': (file) => {
+      ctx.fonts.remove(file);
+      // The font in use is gone: the standard font comes back.
+      if (getSettings(db()).font === `file:${String(file)}`) return updateSettings(db(), { font: DEFAULT_FONT });
+      return getSettings(db());
+    },
+    'appearance.openFontsFolder': () => ctx.openFontsFolder(),
     'currencies.list': () => listCurrencies(db()),
     'currencies.create': (input) => createCurrency(db(), obj(input)),
     'currencies.update': (args) => {

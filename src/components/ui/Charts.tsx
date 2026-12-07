@@ -44,6 +44,12 @@ function pageFont(): string {
   return getComputedStyle(document.documentElement).getPropertyValue('--font-sans').trim() || FONT;
 }
 
+/** Chart text grows with the text size of the program (Settings → Appearance): 11 px at the normal size. */
+function tickSize(): number {
+  const page = parseFloat(getComputedStyle(document.documentElement).fontSize) || 15;
+  return Math.round((11 * page) / 15);
+}
+
 Chart.defaults.font.family = FONT;
 Chart.defaults.color = INK_2;
 
@@ -189,12 +195,12 @@ export function ChartView({ type, labels, series, format, axisFormat, horizontal
       beginAtZero: true,
       grid: { color: GRID, lineWidth: 1, drawTicks: false },
       border: { display: false },
-      ticks: { color: INK_2, padding: 8, maxTicksLimit: 6, font: { size: 11 }, callback: (v: string | number) => axisRef.current(Number(v)) },
+      ticks: { color: INK_2, padding: 8, maxTicksLimit: 6, font: { size: tickSize() }, callback: (v: string | number) => axisRef.current(Number(v)) },
     };
     const categoryAxis = {
       grid: { display: false },
       border: { color: AXIS },
-      ticks: { color: INK_2, maxRotation: 0, autoSkip: true, autoSkipPadding: 14, font: { size: 11 } },
+      ticks: { color: INK_2, maxRotation: 0, autoSkip: true, autoSkipPadding: 14, font: { size: tickSize() } },
     };
     Chart.defaults.font.family = pageFont();
     const chart = new Chart(canvas, {

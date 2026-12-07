@@ -8,18 +8,13 @@ module.exports = {
         sans: ['var(--font-sans)'],
       },
       colors: {
-        brand: {
-          50: '#eef2ff',
-          100: '#e0e7ff',
-          200: '#c7d2fe',
-          300: '#a5b4fc',
-          400: '#818cf8',
-          500: '#6366f1',
-          600: '#4f46e5',
-          700: '#4338ca',
-          800: '#3730a3',
-          900: '#312e81',
-        },
+        // The theme color (Settings → Appearance): CSS variables set by src/lib/appearance.ts, so a new color
+        // changes the whole program at once. "R G B" values, so shades with opacity (bg-brand-50/50) work too.
+        brand: Object.fromEntries(
+          [50, 100, 200, 300, 400, 500, 600, 700, 800, 900, 950].map((step) => [step, `rgb(var(--brand-${step}) / <alpha-value>)`]),
+        ),
+        // The menu on the left: dark gray, or a dark shade of the theme color.
+        sidebar: 'rgb(var(--sidebar) / <alpha-value>)',
       },
       boxShadow: {
         card: '0 1px 2px 0 rgb(15 23 42 / 0.04), 0 1px 3px 0 rgb(15 23 42 / 0.06)',

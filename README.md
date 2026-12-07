@@ -39,6 +39,8 @@ big buttons, plain language, one-click install, automatic saving and daily backu
 | **Analysis** | Profit and loss for any period (by day, week, month or year): revenue − material cost = gross profit, then other income and expenses = net profit. Per-service table with material bought, cost, margin and net profit. A **restaurant report** with food cost %, best weekdays, top ingredients and stock counts. |
 | **Currencies** | Buy and sell in several currencies (for example dollars, rubles and yen). Every currency has an **exchange rate** to the **main currency** (required when it is added; typed either way, 1 EUR = 1.08 USD or 1 USD = 0.925926 EUR). Each material order, service, sale and payment keeps its own currency and **the rate it was made at**: changing a rate later only affects new records. Totals, the home screen, transactions and analysis are all in the main currency; lists show both amounts (500.00 ₽ ≈ $5.00). The main currency can be changed in Settings (**Make main**): the other rates are converted. |
 
+| **Appearance** | Settings → Appearance: the theme color (10 ready colors or any color of your own; the lighter and darker shades are computed so text stays readable on every color), the side menu in the theme color, the font (Inter, the Windows fonts of the computer, or a font file the user adds: `.ttf`, `.otf`, `.woff`, `.woff2`) and five text sizes. The look belongs to the computer: it is kept when a backup is restored, and the login screen uses it too. |
+
 Payment methods: **cash, bank transfer, phone payment, bill / invoice**.
 Each sale and order can be *paid in full*, *paid in part* or *paid later* (with a pay-by date and overdue warnings).
 
@@ -142,16 +144,19 @@ electron/            main process (Node)
   preload.ts         the only bridge to the UI (one validated IPC channel)
   handlers.ts        list of all operations the UI can call
   languages.ts       language files and config.txt on the user's computer
+  fonts.ts           fonts the user adds (the fonts folder; reads font names, refuses non-fonts)
   translate.ts       tr() for messages of the main process
   db/                sql.js wrapper (atomic saving) and schema migrations
   services/          business rules: materials, purchases, services, sales, contacts,
                      payments, analysis, stock counts, dashboard, sample data
-shared/              types, API contract, money, date and language-file helpers (both sides)
+shared/              types, API contract, money, date and language-file helpers (both sides);
+                     theme.ts: theme colors (OKLCH palettes), text sizes, font choices
 src/                 user interface (React)
   components/ui/     buttons, forms, dialogs, tables, charts, pickers
   features/          screens: dashboard, services & sales, materials, contacts,
                      transactions, analysis, settings, help
   lib/i18n.tsx       t(), date and number formats of the active language
+  lib/appearance.ts  applies the theme color, the font and the text size (CSS variables)
 resources/           installed next to the program
   config.txt         default settings for the first start
   languages/         built-in language files (en.txt is generated) and README.txt
@@ -168,4 +173,5 @@ Developer self-checks (after `npm run build`):
   Write `language = ru` in `/tmp/x/config.txt` first to check the screens in another language.
 - `ITEM_MGMT_DATA_DIR=/tmp/y ITEM_MGMT_E2E=1 ITEM_MGMT_SMOKE_DIR=/tmp/e2e npx electron .`
   drives the real interface from an empty start (setup, sales, orders, payments, language switch,
-  backup, erase, restore) and writes `e2e.log`.
+  backup, erase, restore, colors, fonts and text size) and writes `e2e.log`. "Add a font file…" takes
+  the file given by `ITEM_MGMT_TEST_FONT` (by default the bundled Inter font) instead of a dialog.

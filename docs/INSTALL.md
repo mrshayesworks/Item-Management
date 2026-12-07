@@ -71,7 +71,8 @@ Then the program shows a welcome screen:
    before ($100) or after (100 ₽) the number, and if cents are shown. All totals and reports are in
    this currency. Other currencies can be added later in **Settings & backup → Currencies**, each
    with its exchange rate: each order, service and sale keeps its own currency and rate.
-4. **Text size:** choose **Large** or **Extra large** if the text is hard to read.
+4. **Text size:** choose **Large**, **Extra large** or **Largest** if the text is hard to read.
+   The colors and the font can be changed later in **Settings & backup → Appearance**.
 5. **How do you want to start?**
    - **Start empty:** for real work.
    - **Practice with sample data:** an example café, to try everything without fear. Erase it later
@@ -121,7 +122,7 @@ textSize = large
 | `currencySymbol` | Main currency chosen on the first start screen | for example `$` `€` `£` `₩` `₽` `¥` `so'm` |
 | `currencyPosition` | Symbol before or after the number | `before` ($100) or `after` (100 ₽) |
 | `currencyDecimals` | Show cents | `2` (show) or `0` (hide) |
-| `textSize` | Text size | `normal`, `large` or `xlarge` |
+| `textSize` | Text size | `small`, `normal`, `large`, `xlarge` (extra large) or `xxlarge` (largest) |
 
 Then build the installer with `npm run dist:win`. Every computer that installs this installer
 starts in that language with these choices already selected on the welcome screen.
@@ -143,6 +144,7 @@ Everything is saved on the computer, in the Windows user's folder:
 | Automatic backups | `%APPDATA%\Item-Management\data\backups\` |
 | Settings file of this computer (language, password reset) | `%APPDATA%\Item-Management\data\config.txt` |
 | Language files (you can edit them) | `%APPDATA%\Item-Management\data\languages\` |
+| Fonts added in Settings & backup → Appearance | `%APPDATA%\Item-Management\data\fonts\` |
 | Error log (for support) | `%APPDATA%\Item-Management\data\logs\app.log` |
 | The program itself | `%LOCALAPPDATA%\Programs\item-management\` |
 | Built-in language files and default settings | `resources\languages\` and `resources\config.txt` in the program folder |
@@ -178,9 +180,16 @@ click **Open file location**.
 3. If you made your own translations, also copy the folder
    `%APPDATA%\Item-Management\data\languages` from the old computer to the same place on the new
    computer, then click **Reload language files** in Settings.
+4. If you added fonts in **Settings & backup → Appearance**, also copy the folder
+   `%APPDATA%\Item-Management\data\fonts` to the same place on the new computer, or add the fonts
+   again there.
 
 **The password** stays the one you use now when you restore a backup or erase all data: a backup
 does not bring back an old password.
+
+**The colors, the font and the text size** chosen on this computer stay the same too when you
+restore a backup or erase all data. On a new computer where nothing was chosen yet, the restored
+backup brings the look it was made with.
 
 ### Forgot the password
 
@@ -237,7 +246,9 @@ Make a copy on a USB stick first if you may need the data again.
 | The program does not start on Windows 7 | Windows 7 needs Service Pack 1 (see [What you need](#1-what-you-need)). |
 | Double-clicking the icon again does nothing new | The program is already open. Its window comes to the front. Look at the taskbar at the bottom of the screen. |
 | A message says the data file was damaged | The latest automatic backup was restored. Check the last records and enter again what is missing. |
-| The text is too small | **Settings & backup → Display → Text size: Large** or **Extra large**. |
+| The text is too small | **Settings & backup → Appearance → Text size: Large**, **Extra large** or **Largest**. |
+| A message in **Appearance** says the chosen font cannot be shown | The font file is no longer in the `fonts` folder, or it is damaged. Click **Add a font file…** and choose it again, or choose another font. Until then the standard font is used. |
+| A font file is refused | Only single fonts can be added: `.ttf`, `.otf`, `.woff` or `.woff2`, up to 30 MB. A `.ttc` file holds several fonts and cannot be used. |
 | Wrong language | **Settings & backup → Language**, click your language. |
 | Forgot the password | See [Forgot the password](#forgot-the-password): `resetPassword = yes` in `config.txt`. |
 | Strange letters or squares in a translation | The language file was not saved as UTF-8. See [LANGUAGES.md](LANGUAGES.md#10-problems-and-solutions). |

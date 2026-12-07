@@ -3,44 +3,56 @@
 @tailwind utilities;
 
 @layer base {
-  /* Inter (bundled, Latin + Cyrillic + Greek + Vietnamese), then the Windows font of each alphabet.
-     The fonts below are part of Windows 7, 8, 10 and 11, so nothing has to be downloaded.
-     <html lang> is set to the code of the active language file. */
+  /* The look chosen in Settings → Appearance (src/lib/appearance.ts sets these on <html>). The values below are
+     the standard look: the indigo theme color, a dark gray menu and the Inter font. */
   :root {
-    --font-sans: 'Inter Variable', Inter, 'Segoe UI', Tahoma, system-ui, sans-serif;
+    --brand-25: 247 249 255;
+    --brand-50: 238 242 255;
+    --brand-100: 224 231 255;
+    --brand-200: 199 210 254;
+    --brand-300: 165 180 252;
+    --brand-400: 129 140 248;
+    --brand-500: 99 102 241;
+    --brand-600: 79 70 229;
+    --brand-700: 67 56 202;
+    --brand-800: 55 48 163;
+    --brand-900: 49 46 129;
+    --brand-950: 30 27 75;
+    --sidebar: 15 23 42;
+    --font-choice: 'Inter Variable', Inter;
+  }
+  /* The chosen font (Inter: bundled, Latin + Cyrillic + Greek + Vietnamese), then the Windows font of each
+     alphabet for the letters it does not have. The fonts below are part of Windows 7, 8, 10 and 11, so nothing
+     has to be downloaded. <html lang> is set to the code of the active language file. */
+  :root {
+    --font-sans: var(--font-choice), 'Segoe UI', Tahoma, system-ui, sans-serif;
   }
   :root:lang(ko) {
-    --font-sans: 'Inter Variable', Inter, 'Segoe UI', 'Malgun Gothic', 'Apple SD Gothic Neo', Tahoma, sans-serif;
+    --font-sans: var(--font-choice), 'Segoe UI', 'Malgun Gothic', 'Apple SD Gothic Neo', Tahoma, sans-serif;
   }
   :root:lang(zh) {
-    --font-sans: 'Inter Variable', Inter, 'Segoe UI', 'Microsoft YaHei', 'PingFang SC', SimSun, sans-serif;
+    --font-sans: var(--font-choice), 'Segoe UI', 'Microsoft YaHei', 'PingFang SC', SimSun, sans-serif;
   }
   :root:lang(ja) {
-    --font-sans: 'Inter Variable', Inter, 'Segoe UI', Meiryo, 'Yu Gothic UI', 'Hiragino Sans', sans-serif;
+    --font-sans: var(--font-choice), 'Segoe UI', Meiryo, 'Yu Gothic UI', 'Hiragino Sans', sans-serif;
   }
   :root:lang(th) {
-    --font-sans: 'Inter Variable', Inter, 'Leelawadee UI', Leelawadee, Tahoma, sans-serif;
+    --font-sans: var(--font-choice), 'Leelawadee UI', Leelawadee, Tahoma, sans-serif;
   }
   :root:lang(ar),
   :root:lang(fa),
   :root:lang(ur) {
-    --font-sans: 'Inter Variable', Inter, 'Segoe UI', Tahoma, sans-serif;
+    --font-sans: var(--font-choice), 'Segoe UI', Tahoma, sans-serif;
   }
   :root:lang(hi),
   :root:lang(mr),
   :root:lang(ne) {
-    --font-sans: 'Inter Variable', Inter, 'Nirmala UI', Mangal, sans-serif;
+    --font-sans: var(--font-choice), 'Nirmala UI', Mangal, sans-serif;
   }
   html {
     font-size: 15px;
     -webkit-font-smoothing: antialiased;
     text-rendering: optimizeLegibility;
-  }
-  html.text-large {
-    font-size: 16.5px;
-  }
-  html.text-xlarge {
-    font-size: 18px;
   }
   body {
     @apply bg-slate-100 font-sans text-slate-800;
@@ -80,6 +92,22 @@
   }
 }
 
+/* Text size (Settings → Appearance; shared/theme.ts TEXT_SIZES): every size is measured from the font size of <html>.
+   Outside the Tailwind layers on purpose: the class is set by src/lib/appearance.ts from the setting's value, so
+   Tailwind never sees the class names and would leave these rules out of the program. */
+html.text-small {
+  font-size: 13.5px;
+}
+html.text-large {
+  font-size: 16.5px;
+}
+html.text-xlarge {
+  font-size: 18px;
+}
+html.text-xxlarge {
+  font-size: 20px;
+}
+
 @layer components {
   .card {
     @apply rounded-2xl border border-slate-200/80 bg-white shadow-card;
@@ -116,7 +144,7 @@
     @apply bg-slate-50;
   }
   .table-base tbody tr.row-link:hover td.col-actions {
-    background-color: #f7f8ff;
+    background-color: rgb(var(--brand-25));
   }
   .table-base thead th:first-child {
     @apply rounded-tl-2xl;
@@ -155,7 +183,7 @@
   background: #ffffff;
   border: 1px solid rgba(11, 11, 11, 0.1);
   box-shadow: 0 8px 24px -8px rgba(15, 23, 42, 0.25);
-  font-size: 12px;
+  font-size: 0.8rem;
   color: #191919;
   transition: opacity 0.12s ease;
   white-space: nowrap;

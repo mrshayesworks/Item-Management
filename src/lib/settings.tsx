@@ -1,12 +1,17 @@
+import { DEFAULT_FONT, DEFAULT_TEXT_SIZE, DEFAULT_THEME_COLOR } from '@shared/theme';
 import type { Settings } from '@shared/types';
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { api } from './api';
+import { applyColors, applyFont, applyTextSize } from './appearance';
 
 const DEFAULTS: Settings = {
   businessName: '',
   businessPhone: '',
   businessAddress: '',
-  textSize: 'normal',
+  textSize: DEFAULT_TEXT_SIZE,
+  themeColor: DEFAULT_THEME_COLOR,
+  sideMenuColored: false,
+  font: DEFAULT_FONT,
   onboarded: false,
 };
 
@@ -19,15 +24,10 @@ interface SettingsContextValue {
 
 const SettingsContext = createContext<SettingsContextValue | null>(null);
 
-function applyTextSize(size: Settings['textSize']): void {
-  const root = document.documentElement;
-  root.classList.toggle('text-large', size === 'large');
-  root.classList.toggle('text-xlarge', size === 'xlarge');
-}
-
-export function SettingsProvider({ children }: { children: ReactNode }) {
-  const [settings, setSettings] = useState<Settings>(DEFAULTS);
-  const [loaded, setLoaded] = useState(false);
+/** `initial`: the settings read before the first screen was drawn (src/main.tsx), with their look already applied. */
+export function SettingsProvider({ children, initial }: { children: ReactNode; initial?: Settings | null }) {
+  const [settings, setSettings] = useState<Settings>(initial ?? DEFAULTS);
+  const [loaded, setLoaded] = useState(!!initial);
 
   const reload = useCallback(async () => {
     try {
@@ -42,9 +42,16 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
     void reload();
   }, [reload]);
 
+  // The look of the program (Settings → Appearance).
+  useEffect(() => {
+    applyColors(settings.themeColor, settings.sideMenuColored);
+  }, [settings.themeColor, settings.sideMenuColored]);
   useEffect(() => {
     applyTextSize(settings.textSize);
   }, [settings.textSize]);
+  useEffect(() => {
+    void applyFont(settings.font);
+  }, [settings.font]);
 
   const update = useCallback(async (patch: Partial<Settings>) => {
     const s = await api('settings.update', patch);

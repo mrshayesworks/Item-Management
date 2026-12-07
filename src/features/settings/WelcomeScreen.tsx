@@ -1,5 +1,6 @@
 import { COMMON_CURRENCIES, currencyCodeFor } from '@shared/constants';
 import { formatMoney } from '@shared/money';
+import { DEFAULT_TEXT_SIZE, TEXT_SIZES } from '@shared/theme';
 import type { CurrencyInput, Settings } from '@shared/types';
 import { ArrowRight, Package, ShieldCheck, Sparkles, SquarePen } from 'lucide-react';
 import { useEffect, useState } from 'react';
@@ -7,6 +8,7 @@ import { Button } from '@/components/ui/Button';
 import { useToast } from '@/components/ui/Feedback';
 import { ChoiceCards, Field, Input, SegmentedControl } from '@/components/ui/Form';
 import { api, errorMessage } from '@/lib/api';
+import { applyTextSize } from '@/lib/appearance';
 import { cn } from '@/lib/cn';
 import { useCurrencies } from '@/lib/currencies';
 import { useI18n } from '@/lib/i18n';
@@ -19,7 +21,7 @@ const USD: Choice = { code: 'USD', symbol: '$', position: 'before', decimals: 2 
 
 /** First start: language, business name, main currency and text size, then empty or sample data. */
 export function WelcomeScreen() {
-  const { update } = useSettings();
+  const { settings, update } = useSettings();
   const { t, payload, language, locale, apply } = useI18n();
   const { list: currencies, defaultId } = useCurrencies();
   const toast = useToast();
@@ -28,7 +30,8 @@ export function WelcomeScreen() {
   const [currency, setCurrency] = useState<Choice>(USD);
   // A currency prepared for this computer that is not in the common list.
   const [custom, setCustom] = useState<Choice | null>(null);
-  const [textSize, setTextSize] = useState<Settings['textSize']>('normal');
+  // The size chosen on this computer before (it stays after "Erase all data"), else the one prepared in config.txt.
+  const [textSize, setTextSize] = useState<Settings['textSize']>(settings.textSize);
   const [mode, setMode] = useState<'empty' | 'demo'>('empty');
   const [busy, setBusy] = useState(false);
   const [switching, setSwitching] = useState(false);
@@ -51,15 +54,13 @@ export function WelcomeScreen() {
           setCustom(own);
           setCurrency(own);
         }
-        setTextSize(d.textSize);
+        if (settings.textSize === DEFAULT_TEXT_SIZE) setTextSize(d.textSize);
       })
       .catch(() => undefined);
   }, []);
 
   useEffect(() => {
-    const root = document.documentElement;
-    root.classList.toggle('text-large', textSize === 'large');
-    root.classList.toggle('text-xlarge', textSize === 'xlarge');
+    applyTextSize(textSize);
   }, [textSize]);
 
   const chooseLanguage = async (code: string) => {
@@ -181,11 +182,8 @@ export function WelcomeScreen() {
               <SegmentedControl
                 value={textSize}
                 onChange={setTextSize}
-                options={[
-                  { value: 'normal', label: t('Normal') },
-                  { value: 'large', label: t('Large') },
-                  { value: 'xlarge', label: t('Extra large') },
-                ]}
+                className="flex-wrap"
+                options={TEXT_SIZES.map((s) => ({ value: s.value, label: t(s.label) }))}
               />
             </Field>
             <Field label={t('How do you want to start?')}>
